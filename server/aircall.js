@@ -89,6 +89,19 @@ const PER_PAGE = 50;
 const MAX_PAGES_PER_WINDOW = 200; // 200 × 50 = 10 000 (limite dure par requête)
 const CHUNK_DAYS = parseInt(process.env.AIRCALL_CHUNK_DAYS || '7', 10);
 
+// Version allégée d'un call : exactement les champs qui étaient gardés avant,
+// mais calculés dès la réception de chaque page.
+function allegerCall(c) {
+  return {
+    at: c.started_at || 0,
+    inbound: c.direction === 'inbound',
+    user: c.user?.name || null,
+    // Ligne Aircall (numéro personnel du commercial) : sert à attribuer les
+    // appels sans utilisateur (message vocal, entrant manqué ou abandonné).
+    line: c.number?.name || null,
+  };
+}
+
 // Pagine UNE fenêtre [from, to] (censée contenir < 10 000 calls).
 async function fetchWindow(from, to, priority = 'high') {
   let page = 1;
@@ -103,7 +116,11 @@ async function fetchWindow(from, to, priority = 'high') {
     const url = `https://api.aircall.io/v1/calls?from=${from}&to=${to}&per_page=${PER_PAGE}&page=${page}`;
     const data = await fetchWithRetry(url, 6, priority);
     const batch = data.calls || [];
-    calls = calls.concat(batch);
+    // Allègement IMMÉDIAT, page par page (30/11/2026) : on ne garde jamais
+    // l'objet brut complet renvoyé par Aircall, seulement les 4 champs utiles.
+    // Avant, des mois d'appels bruts restaient en mémoire jusqu'à la fin du
+    // préchargement et faisaient planter le serveur (heap out of memory).
+    for (const c of batch) calls.push(allegerCall(c));
     hasMore = Boolean(data.meta?.next_page_link) && batch.length > 0;
     page += 1;
   }
@@ -123,7 +140,7 @@ async function fetchAllCallsRaw(from, to, priority = 'high') {
   for (let winStart = from; winStart <= to; winStart += step) {
     const winEnd = Math.min(winStart + step - 1, to);
     const { calls, hitCap } = await fetchWindow(winStart, winEnd, priority);
-    allCalls = allCalls.concat(calls);
+    for (const c of calls) allCalls.push(c);
     if (hitCap) truncated = true;
   }
   return { allCalls, truncated };
@@ -170,14 +187,7 @@ async function ensureCalls(from, to, priority = 'high') {
   }
   const promise = (async () => {
     const { allCalls, truncated } = await fetchAllCallsRaw(winFrom, winTo, priority);
-    const fresh = allCalls.map((c) => ({
-      at: c.started_at || 0,
-      inbound: c.direction === 'inbound',
-      user: c.user?.name || null,
-      // Ligne Aircall (numéro personnel du commercial) : sert à attribuer les
-      // appels sans utilisateur (message vocal, entrant manqué ou abandonné).
-      line: c.number?.name || null,
-    }));
+    const fresh = allCalls; // déjà allégés page par page (cf. allegerCall)
     // Fusion sans rétrécir : si un autre fetch a déjà acquis une couverture plus
     // large pendant que celui-ci tournait, on conserve la fenêtre la plus large
     // et on remplace seulement les calls compris dans [winFrom, winTo].
@@ -243,14 +253,7 @@ export async function refreshRecent(since) {
     return;
   }
   const { allCalls, truncated } = await fetchAllCallsRaw(sinceU, nowU, 'low');
-  const fresh = allCalls.map((c) => ({
-    at: c.started_at || 0,
-    inbound: c.direction === 'inbound',
-    user: c.user?.name || null,
-      // Ligne Aircall (numéro personnel du commercial) : sert à attribuer les
-      // appels sans utilisateur (message vocal, entrant manqué ou abandonné).
-      line: c.number?.name || null,
-  }));
+  const fresh = allCalls; // déjà allégés page par page (cf. allegerCall)
   const kept = callsCache.calls.filter((c) => c.at < sinceU); // historique immuable conservé
   callsCache = {
     from: callsCache.from,
