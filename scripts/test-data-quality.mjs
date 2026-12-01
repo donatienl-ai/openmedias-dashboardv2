@@ -79,10 +79,10 @@ test('le rapport n’annonce pas une baisse ou zéro vente quand Salesforce est 
 
 test('les routes finance extraites conservent leur contrôle d’accès avant chaque handler',()=>{
   const registered=[];
-  const app=Object.fromEntries(['get','post','patch','delete'].map(method=>[method,(url,...handlers)=>registered.push({method,url,handlers})]));
+  const app=Object.fromEntries(['get','post','put','patch','delete'].map(method=>[method,(url,...handlers)=>registered.push({method,url,handlers})]));
   const guard=()=>{};
   registerFinanceRoutes(app,{db:{},pennylane:{},requireFinance:guard,FINANCE_INTERNAL_STATUSES:[],sansModules:true});
-  assert.equal(registered.length,20);
+  assert.equal(registered.length,23);
   for(const route of registered){assert.equal(route.handlers[0],guard);assert.ok(route.url.startsWith('/api/finance/'));}
   assert.ok(registered.some(r=>r.method==='post'&&r.url==='/api/finance/sync'));
   assert.ok(registered.some(r=>r.method==='get'&&r.url==='/api/finance/invoices/:id/pdf'));
@@ -93,6 +93,12 @@ test('les routes finance extraites conservent leur contrôle d’accès avant ch
   assert.ok(registered.some(r=>r.method==='post'&&r.url==='/api/finance/installment-statuses'));
   assert.ok(registered.some(r=>r.method==='patch'&&r.url==='/api/finance/installment-statuses/:statusId'));
   assert.ok(registered.some(r=>r.method==='delete'&&r.url==='/api/finance/installment-statuses/:statusId'));
+  // Stabilisation recouvrement (01/12/2026) : dates d'échéance Pennylane modifiables,
+  // apporteur d'affaires par client (filtre « Alexis ») et import de la liste — même
+  // contrôle d'accès que le reste (vérifié par la boucle ci-dessus).
+  assert.ok(registered.some(r=>r.method==='put'&&r.url==='/api/finance/invoices/:id/echeances-pennylane/:rang'));
+  assert.ok(registered.some(r=>r.method==='put'&&r.url==='/api/finance/customers/:customerId/apporteur'));
+  assert.ok(registered.some(r=>r.method==='post'&&r.url==='/api/finance/apporteurs/import'));
 });
 
 test('un objectif modifié est visible immédiatement même lorsque les chiffres restent en cache',async()=>{
