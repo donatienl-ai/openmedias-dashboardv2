@@ -914,8 +914,8 @@ if(key==='all')return true;
 // autre système, non lié).
 if(key==='douteux_manuel')return inv.internalStatus==='douteux';
 if(key==='pas_de_date_tournage')return inv.internalStatus==='pas_de_date_tournage'; // (25/11/2026)
-if(key==='gcl')return financeEstGcl(inv)&&financeResteOuvert(inv); // (25/11/2026) prélèvement GoCardless, reste dû
-if(key==='alexis')return financeApporteur(inv)==='alexis'&&financeResteOuvert(inv); // (25/11/2026) clients d'Alexis, reste dû
+if(key==='gcl')return financeEstGcl(inv); // (01/12/2026) toutes les factures GCL / échéancier Rubypayeur, soldées comprises
+if(key==='alexis')return financeApporteur(inv)==='alexis'; // (01/12/2026) tous les clients d'Alexis, soldées comprises
 if(key==='litige_manuel')return inv.internalStatus==='litige';
 if(key==='report_projet')return inv.internalStatus==='report_projet';
 // En retard / À venir (05/11/2026, Lina) : même règle que le reste du dashboard — échéance calculée avec
@@ -985,8 +985,8 @@ ${chip('late','En retard')}
 ${chip('litige_manuel','Litige')}
 ${chip('report_projet','Report projet')}
 ${chip('pas_de_date_tournage','Pas de date de tournage','Dossiers suivis en direct par la compta : le client paiera une fois le tournage passé')}
-${chip('gcl','GCL','Prélèvement GoCardless : cartes Trello avec l\'étiquette GCL, factures avec un reste dû')}
-${chip('alexis','Alexis','Clients apportés par Alexis, factures avec un reste dû')}
+${chip('gcl','GCL','Prélèvement GoCardless (étiquette GCL dans Trello) ou échéancier Rubypayeur : toutes les factures, soldées comprises')}
+${chip('alexis','Alexis','Clients apportés par Alexis : toutes leurs factures, soldées comprises')}
 ${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>financeActiveFilters.has(k)).map(([k,l])=>chip(k,l+' ✕','Cliquer pour retirer')).join('')}<select class="finance-tab" title="Ajouter une vue" onchange="financeAjouterFiltre(this.value);this.value=''" style="cursor:pointer;width:auto;max-width:130px;flex:0 0 auto"><option value="">Plus ▾</option>${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>!financeActiveFilters.has(k)).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>${(financeActiveFilters.size>1||!financeActiveFilters.has('all'))?`<button type="button" class="finance-tab" style="opacity:.7" onclick="financeReinitFiltres()" title="Revenir à « À recouvrer » seul">Réinitialiser</button>`:''}
 `;
 { const inp=document.getElementById('finance-search'); if(inp&&!document.getElementById('finance-search-suggestions')){ const dl=document.createElement('datalist'); dl.id='finance-search-suggestions'; dl.innerHTML=['soldée','annulée','douteux','litige','report projet','pas de date de tournage','gcl','alexis','partiel','avoir','à venir','en retard','1/2 payé','1/4 payé','upsell à régler'].map((m)=>`<option value="${m}">`).join(''); document.body.appendChild(dl); inp.setAttribute('list',dl.id); inp.type='search'; } }
@@ -1182,6 +1182,15 @@ function financeAppliquerRetardAcomptes(){
     if(inv._daysLateOrigine===undefined)inv._daysLateOrigine=inv.daysLate;
     inv.daysLate=inv._daysLateOrigine; inv._retardAcompte=null;
     if(!(Number(inv.remainingAmountTtc)>0.5))continue;
+    // (01/12/2026, F7542) Échéancier entièrement daté : le retard se calcule sur la 1re
+    // échéance non réglée, et plus sur la date d'échéance de la facture dans Pennylane
+    // (souvent celle du 1er acompte). Ex. 1er acompte réglé (« 1/2 payé »), 2e acompte au
+    // 30/12 : la facture n'est pas en retard.
+    { const ac=financeAcomptesAuto(inv); const prem=ac.find((a)=>a.etat!=='soldee');
+      if(ac.length&&prem&&prem.date&&ac.every((a)=>a.date||a.etat==='soldee')){
+        const j=Math.floor((auj-new Date(String(prem.date).slice(0,10)+'T00:00:00'))/86400000);
+        inv.daysLate=j; inv.retardEcheanceDue=String(prem.date).slice(0,10); if(j>0)inv._retardAcompte={rang:prem.rang||null,date:prem.date};
+        continue; } }
     for(const a of financeAcomptesAuto(inv)){
       if(a.etat==='soldee'||!a.date)continue;
       const j=Math.floor((auj-new Date(String(a.date).slice(0,10)+'T00:00:00'))/86400000);
@@ -1264,7 +1273,7 @@ function financeAppliquerGcl(){
     inv._gcl=null; inv._deadlineGcl=false;
     const g=financeGcl.get(String(inv.id)); if(!g)continue;
     const dates=(g.dates||[]).filter(Boolean);
-    inv._gcl={dates,montants:g.montants||[],le:g.le||null,texte:g.texte||'',applique:false,raison:''};
+    inv._gcl={dates,montants:g.montants||[],le:g.le||null,texte:g.texte||'',source:g.source||'gcl',applique:false,raison:''};
     if(!dates.length){ inv._gcl.raison='aucun commentaire « GCL » avec des dates sur la carte'; continue; }
     if(!financeResteOuvert(inv))continue;
     if((g.facturesCarte||1)>1){ inv._gcl.raison='plusieurs factures à régler sur la même carte Trello'; continue; }
@@ -1308,7 +1317,7 @@ function financeGclFicheHtml(inv){
   const g=inv&&inv._gcl; if(!g)return '';
   const lignes=g.dates.length?g.dates.map((d,i)=>formatDateFR(d)+(g.montants[i]?' ('+fmtCA(g.montants[i])+')':'')).join(' · '):'aucune date notée';
   const etat=g.applique?'Dates reportées sur les échéances ci-dessous. Une date modifiée à la main après ce commentaire reste prioritaire.':(g.raison?`Dates non reportées sur les échéances (${financeEscHtml(g.raison)}) : modifiez la date de l'échéance à la main si besoin.`:'');
-  return '<div class="finance-detail-section" style="border-left:3px solid #0284c7;padding-left:10px"><div class="form-label">Prélèvements GoCardless prévus (Trello)</div>'
+  return '<div class="finance-detail-section" style="border-left:3px solid #0284c7;padding-left:10px"><div class="form-label">'+(g.source==='rubypayeur'?'Échéancier Rubypayeur (Trello)':'Prélèvements GoCardless prévus (Trello)')+'</div>'
     +`<div style="font-size:12px;margin:2px 0"><strong>${lignes}</strong></div>`
     +(g.texte?`<div style="font-size:11px;color:var(--text-muted);margin:2px 0">« ${financeEscHtml(g.texte)} »${g.le?' · '+formatDateFR(String(g.le).slice(0,10)):''}</div>`:'')
     +(etat?`<div style="font-size:11px;color:var(--text-muted);margin:2px 0">${etat}</div>`:'')+'</div>';

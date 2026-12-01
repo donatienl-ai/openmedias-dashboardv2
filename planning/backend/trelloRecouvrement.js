@@ -54,7 +54,19 @@ function dateIsoFR(j, m, a) {
   const d = new Date(Date.UTC(an, mo - 1, jo)); if (d.getUTCMonth() !== mo - 1) return null;
   return `${an}-${String(mo).padStart(2, '0')}-${String(jo).padStart(2, '0')}`;
 }
+// (01/12/2026) Échéancier Rubypayeur collé en commentaire : « Un échéancier de … a été mis
+// en place … : - 1 391,10 € le 05/12/2026 - En attente … ». Seules les lignes « montant € le
+// date » sont lues (pas la date du commentaire ni celle de mise en place).
+const RE_RUBYPAYEUR = /rubypayeur/i;
+function estEcheancierRubypayeur(texte) { return RE_RUBYPAYEUR.test(texte || '') && /[ée]ch[ée]ancier/i.test(texte || '') && /€\s*le\s*\d{1,2}\/\d{1,2}\/\d{4}/.test(texte || ''); }
+function analyserEcheancierRubypayeur(texte) {
+  if (!estEcheancierRubypayeur(texte)) return null;
+  const lignes = []; const re = /(\d[\d\s.,\u00a0\u202f]*)\s*€\s*le\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/g; let m;
+  while ((m = re.exec(texte))) { const iso = dateIsoFR(m[2], m[3], m[4]); if (iso) lignes.push({ date: iso, montant: nombreFR(m[1]) }); }
+  return lignes.length ? { lignes, remplace: null } : null;
+}
 function analyserCommentaireGcl(texte) {
+  const ruby = analyserEcheancierRubypayeur(texte); if (ruby) return ruby;
   const net = String(texte || '').replace(/@[\w.-]+/g, ' ').replace(/[*_#>]+/g, ' ').trim();
   if (!/^(gcl|cgl)\b/i.test(net)) return null;
   let corps = net; let remplace = null;
@@ -101,7 +113,7 @@ function planGcl(commentaires) {
       plan.le = c.date; plan.textes.push(extrait);
       continue;
     }
-    plan = { lignes: a.lignes.slice(), le: c.date, textes: [extrait] };
+    plan = { lignes: a.lignes.slice(), le: c.date, textes: [extrait], source: estEcheancierRubypayeur(c.texte) ? 'rubypayeur' : 'gcl' };
   }
   return plan;
 }
@@ -914,11 +926,12 @@ function construireRapportComplet(db) {
       for (const { carte } of entrees) { if (vus.has(carte.id)) continue; vus.add(carte.id); for (const c of (commsFatima.get(carte.id) || [])) fs.push(c); }
       if (fs.length) { fs.sort((a, b) => (a.date < b.date ? 1 : -1)); rapport.commentairesFatima.push({ id: f.id, c: fs.slice(0, 5) }); } }
     { const cartesGcl = []; const vus = new Set();
-      for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id); if ((carte.idLabels || []).some((idl) => RE_ETIQUETTE_GCL.test(String(etiquettes.get(idl) || '')))) cartesGcl.push(carte); }
+      for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
+        if ((carte.idLabels || []).some((idl) => RE_ETIQUETTE_GCL.test(String(etiquettes.get(idl) || ''))) || (tousComms.get(carte.id) || []).some((c) => estEcheancierRubypayeur(c.texte))) cartesGcl.push(carte); }
       if (cartesGcl.length) {
         const plan = planGcl(cartesGcl.flatMap((c) => tousComms.get(c.id) || []));
         const autres = new Set(); for (const c of cartesGcl) for (const x of (facturesOuvertesParCarte.get(c.id) || [])) autres.add(x);
-        rapport.gcl.push({ id: f.id, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, facturesCarte: Math.max(1, autres.size) });
+        rapport.gcl.push({ id: f.id, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
       } }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
       if (statut || resteReel != null) rapport.decisionsTrello.push({ id: f.id, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
