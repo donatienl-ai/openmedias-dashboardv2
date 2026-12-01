@@ -1301,7 +1301,7 @@ function financeAppliquerGcl(){
           const etat=reste<=0.01?'soldee':(date<auj?'en_retard':(regle>0?'partielle':'a_venir'));
           return {rang,type:'echeance',montant:m,date,regle,resteAPayer:reste,etat,trelloPlan:true,reglePar:par,statutTrello:sts[i]||null,dateOrigine:ov?d:undefined,dateModifieeLe:ov?ov.updatedAt:null}; });
         const alertes=[]; const somme=financeArrondi(ms.reduce((s,x)=>s+x,0)); const ttcI=Number(inv.amountTtc)||0; const resteI=Number(inv.remainingAmountTtc)||0;
-        if(somme>ttcI+1)alertes.push(`Échéancier de ${fmtCA(somme)} pour une facture de ${fmtCA(ttcI)} TTC (frais de recouvrement compris ?)`);
+        if(somme>ttcI+1)alertes.push(`Échéancier de ${fmtCA(somme)} pour une facture de ${fmtCA(ttcI)} TTC : l'écart correspond aux pénalités et frais de recouvrement`);
         else if(resteI-duPlan>1)lignes.push({rang:null,type:'reste',montant:financeArrondi(resteI-duPlan),date:null,regle:0,resteAPayer:financeArrondi(resteI-duPlan),etat:'a_venir',trelloPlan:true});
         inv.echeancesPennylane=Object.assign({},inv._acomptesPennylane||{},{acomptes:lignes,alertes,source:g.source||'gcl'});
         inv._gcl.applique=true; inv._gcl.mode='echeancier'; continue;
