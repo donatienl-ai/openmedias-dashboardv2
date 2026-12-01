@@ -392,10 +392,13 @@ function setupReports(db) {
       if ((x.c || []).some((c) => c.promesse && c.dp && c.dp >= aujourdhuiTxt)) promessesEnCours.add(String(x.id));
     }
     const debutJour = new Date(); debutJour.setHours(0, 0, 0, 0);
-    // Fenêtre « à échoir » : 15 jours à partir du lundi de la semaine en cours,
-    // pour que la liste reste la même toute la semaine.
+    // Fenêtre « échéances de la quinzaine » = quinzaine de travail de la compta (25/11/2026) : du lundi
+    // de semaine ISO impaire au dimanche de la semaine suivante, comme le dashboard.
     const lundi = new Date(debutJour); lundi.setDate(lundi.getDate() - ((lundi.getDay() + 6) % 7));
-    const finFenetre = new Date(lundi); finFenetre.setDate(finFenetre.getDate() + 14);
+    { const t = new Date(Date.UTC(lundi.getFullYear(), lundi.getMonth(), lundi.getDate())); t.setUTCDate(t.getUTCDate() + 3);
+      const semaine = Math.ceil(((t - new Date(Date.UTC(t.getUTCFullYear(), 0, 1))) / 86400000 + 1) / 7);
+      if (semaine % 2 === 0) lundi.setDate(lundi.getDate() - 7); }
+    const finFenetre = new Date(lundi); finFenetre.setDate(finFenetre.getDate() + 13);
     const finFenetreTxt = `${finFenetre.getFullYear()}-${String(finFenetre.getMonth() + 1).padStart(2, '0')}-${String(finFenetre.getDate()).padStart(2, '0')}`;
     const dateFr = (iso) => { const s = String(iso || '').slice(0, 10); return s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : ''; };
 
@@ -417,7 +420,7 @@ function setupReports(db) {
       const ligne = { id: f.id, invoice_number: numero, customer_name: f.customerName || '', contact_name: f.contactName || '', contact_email: f.contactEmail || '', contact_phone: f.contactPhone || '', remaining_amount: reste, daysLate: f.daysLate };
       if (statut === 'litige') { litiges.push(ligne); continue; }
       if (statut === 'report_projet') { totalReport += reste; nbReport++; continue; }
-      if (statut && statut !== 'a_relancer' && statut !== 'en_cours' && statut !== 'promesse_paiement') continue;
+      if (statut && statut !== 'a_relancer' && statut !== 'a_venir' && statut !== 'en_cours' && statut !== 'promesse_paiement') continue; // pas_de_date_tournage : hors relances, comme un report (25/11/2026)
       // Acompte échu non payé = retard, comme le dashboard. Pas quand Trello a
       // déjà recalculé les parts payées (le dashboard s'appuie alors sur Trello).
       let jours = f.daysLate || 0;
@@ -488,7 +491,7 @@ function setupReports(db) {
     html += titre('#ea580c', 'À relancer', aRelancer.length, totalRelancer);
     html += aRelancer.length ? parMontant.slice(0, MAX).map((r) => ligneFacture(r, `${r.daysLate} j de retard`, '#ea580c')).join('') + reste(parMontant, 'à relancer') : `<tr><td style="padding:8px 4px;font-size:13px;color:#64748b">Rien à relancer aujourd’hui.</td></tr>`;
     if (relancees.length) html += `<tr><td style="padding:12px 0 0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#f8fafc;border-radius:6px"><tr><td style="padding:10px 12px;font-size:13px;color:#475569">✅ <strong style="color:#0f172a">${relancees.length} déjà relancée${relancees.length > 1 ? 's' : ''} ou en promesse</strong> (${fmtMoney(totalRelancees)}) : rien à faire avant 7 jours.</td></tr></table></td></tr>`;
-    html += titre('#2563eb', `À échoir d’ici le ${dateFr(finFenetreTxt)}`, aEchoir.length, somme(aEchoir));
+    html += titre('#2563eb', `Échéances de la quinzaine (jusqu’au ${dateFr(finFenetreTxt)})`, aEchoir.length, somme(aEchoir));
     html += aEchoir.length ? aEchoir.slice(0, 6).map((r) => ligneFacture(r, `échéance ${dateFr(r.echeance)}`, '#2563eb')).join('') + (aEchoir.length > 6 ? `<tr><td style="padding:8px 4px;font-size:12px;color:#64748b">+ ${aEchoir.length - 6} autre${aEchoir.length - 6 > 1 ? 's' : ''} à échoir (${fmtMoney(somme(aEchoir.slice(6)))}) dans le dashboard</td></tr>` : '') : `<tr><td style="padding:8px 4px;font-size:13px;color:#64748b">Aucune échéance d’ici là.</td></tr>`;
     html += `<tr><td style="padding:20px 0 4px;text-align:center"><a href="${URL_DASH}" style="display:inline-block;background:#1e293b;color:#ffffff;text-decoration:none;font-weight:bold;font-size:14px;padding:11px 22px;border-radius:8px">Ouvrir le recouvrement</a></td></tr>`;
     const notes = [];
@@ -499,7 +502,7 @@ function setupReports(db) {
     if (seulementA) notes.push(`[TEST] Destinataires à partir du mardi 10/11 : ${dest.length ? dest.join(', ') : 'aucun trouvé'}.`);
     if (notes.length) html += `<tr><td style="padding:12px 4px 0;font-size:11px;line-height:16px;color:#94a3b8">${notes.join('<br>')}</td></tr>`;
     html += `</table></td></tr></table>`;
-    html += empreinteHtml(aRelancer.length + ' à relancer · ' + relancees.length + ' relancées · ' + aEchoir.length + ' à échoir') + '</div>';
+    html += empreinteHtml(aRelancer.length + ' à relancer · ' + relancees.length + ' relancées · ' + aEchoir.length + ' échéance(s) dans la quinzaine') + '</div>';
     if (!seulementA && !aRelancer.length && !relancees.length && !aEchoir.length) { console.log('[RELANCES] rien à signaler aujourd’hui — pas d’envoi'); return; }
     sendMailOnly(`${seulementA ? '[TEST] ' : ''}💶 Recouvrement ${dateFr(today)} — ${aRelancer.length} à relancer (${fmtMoney(totalRelancer)})`, html, seulementA ? [seulementA] : dest);
   }
