@@ -1273,10 +1273,29 @@ function financeAppliquerGcl(){
     inv._gcl=null; inv._deadlineGcl=false;
     const g=financeGcl.get(String(inv.id)); if(!g)continue;
     const dates=(g.dates||[]).filter(Boolean);
-    inv._gcl={dates,montants:g.montants||[],le:g.le||null,texte:g.texte||'',source:g.source||'gcl',applique:false,raison:''};
+    inv._gcl={dates,montants:g.montants||[],le:g.le||null,texte:g.texte||'',source:g.source||'gcl',applique:false,mode:null,raison:''};
     if(!dates.length){ inv._gcl.raison='aucun commentaire « GCL » avec des dates sur la carte'; continue; }
     if(!financeResteOuvert(inv))continue;
     if((g.facturesCarte||1)>1){ inv._gcl.raison='plusieurs factures à régler sur la même carte Trello'; continue; }
+    // (01/12/2026, Consult'OP) Échéancier complet avec montants (Rubypayeur, « GCL de 100 € le … ») :
+    // il DEVIENT l'échéancier de la facture (à la place des acomptes de la mention Pennylane),
+    // une ligne par échéance, suivie une à une (réglée à la main, ou « Payé » dans Rubypayeur).
+    { const ms=(g.montants||[]).map(Number);
+      if(dates.length>=2&&ms.length===dates.length&&ms.every((m)=>m>0)&&!(inv.installments||[]).length){
+        if(inv._acomptesPennylane===undefined)inv._acomptesPennylane=inv.echeancesPennylane||null;
+        const dm=new Map((inv.datesEcheances||[]).map((x)=>[Number(x.rang),x]));
+        const rg=new Map((inv.echeancesReglees||[]).map((x)=>[Number(x.rang),x]));
+        const sts=g.statuts||[]; let duPlan=0;
+        const lignes=dates.map((d,i)=>{ const rang=i+1, m=ms[i], ov=dm.get(rang), date=ov?String(ov.dueDate).slice(0,10):d;
+          const manuel=rg.get(rang), payeTrello=/pay|r[ée]gl|encaiss/i.test(sts[i]||'');
+          const regle=(manuel||payeTrello)?m:0; if(!regle)duPlan+=m;
+          return {rang,type:'echeance',montant:m,date,regle,resteAPayer:financeArrondi(m-regle),etat:regle>=m-0.01?'soldee':(date<auj?'en_retard':'a_venir'),trelloPlan:true,reglePar:manuel?'manuel':(payeTrello?'trello':null),statutTrello:sts[i]||null,dateOrigine:ov?d:undefined,dateModifieeLe:ov?ov.updatedAt:null}; });
+        const alertes=[]; const somme=financeArrondi(ms.reduce((s,x)=>s+x,0)); const ttcI=Number(inv.amountTtc)||0; const resteI=Number(inv.remainingAmountTtc)||0;
+        if(somme>ttcI+1)alertes.push(`Échéancier de ${fmtCA(somme)} pour une facture de ${fmtCA(ttcI)} TTC (frais de recouvrement compris ?)`);
+        else if(resteI-duPlan>1)lignes.push({rang:null,type:'reste',montant:financeArrondi(resteI-duPlan),date:null,regle:0,resteAPayer:financeArrondi(resteI-duPlan),etat:'a_venir',trelloPlan:true});
+        inv.echeancesPennylane=Object.assign({},inv._acomptesPennylane||{},{acomptes:lignes,alertes,source:g.source||'gcl'});
+        inv._gcl.applique=true; inv._gcl.mode='echeancier'; continue;
+      } }
     const toutes=financeEcheancesToutes(inv);
     if(toutes.length!==dates.length){ inv._gcl.raison=`${dates.length} date${dates.length>1?'s':''} de prélèvement pour ${toutes.length} échéance${toutes.length>1?'s':''}`; continue; }
     const le=String(g.le||''); let acomptes=null, chaine=false;
@@ -1316,7 +1335,7 @@ function financeAppliquerStatutAVenir(){
 function financeGclFicheHtml(inv){
   const g=inv&&inv._gcl; if(!g)return '';
   const lignes=g.dates.length?g.dates.map((d,i)=>formatDateFR(d)+(g.montants[i]?' ('+fmtCA(g.montants[i])+')':'')).join(' · '):'aucune date notée';
-  const etat=g.applique?'Dates reportées sur les échéances ci-dessous. Une date modifiée à la main après ce commentaire reste prioritaire.':(g.raison?`Dates non reportées sur les échéances (${financeEscHtml(g.raison)}) : modifiez la date de l'échéance à la main si besoin.`:'');
+  const etat=g.mode==='echeancier'?`Repris tel quel comme échéancier de la facture (${g.dates.length} échéances, ci-dessous) : chaque échéance se marque réglée une à une.`:g.applique?'Dates reportées sur les échéances ci-dessous. Une date modifiée à la main après ce commentaire reste prioritaire.':(g.raison?`Dates non reportées sur les échéances (${financeEscHtml(g.raison)}) : modifiez la date de l'échéance à la main si besoin.`:'');
   return '<div class="finance-detail-section" style="border-left:3px solid #0284c7;padding-left:10px"><div class="form-label">'+(g.source==='rubypayeur'?'Échéancier Rubypayeur (Trello)':'Prélèvements GoCardless prévus (Trello)')+'</div>'
     +`<div style="font-size:12px;margin:2px 0"><strong>${lignes}</strong></div>`
     +(g.texte?`<div style="font-size:11px;color:var(--text-muted);margin:2px 0">« ${financeEscHtml(g.texte)} »${g.le?' · '+formatDateFR(String(g.le).slice(0,10)):''}</div>`:'')
@@ -1783,7 +1802,7 @@ const esc=(s)=>String(s==null?'':s).replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&
 const ETAT={soldee:['Soldé','#16a34a'],partielle:['Partiellement réglé','#d97706'],en_retard:['En retard','#dc2626'],a_venir:['À venir','#64748b'],inconnu:['État inconnu','#64748b']};
 const lignes=(data.acomptes||[]).map((a)=>{
 const [lib,col]=ETAT[a.etat]||ETAT.inconnu;
-const nom=a.type==='solde'?'Solde':(a.rang===1?'1er ':a.rang+'e ')+(a.type==='acompte'?'acompte':'échéance');
+const nom=a.type==='reste'?'Reste à planifier':a.type==='solde'?'Solde':a.trelloPlan?'Échéance '+a.rang:(a.rang===1?'1er ':a.rang+'e ')+(a.type==='acompte'?'acompte':'échéance');
 const detail=a.etat==='partielle'||(a.etat==='en_retard'&&a.regle>0)?' · réglé '+fmtCA(a.regle)+' / reste '+fmtCA(a.resteAPayer):(a.etat==='en_retard'?' · reste '+fmtCA(a.resteAPayer):'');
 const alerte=a.alerte?'<div style="font-size:11px;color:#b45309;margin-top:2px">⚠ '+esc(a.alerte)+' — à corriger dans Pennylane</div>':'';
 return '<div class="finance-installment-row" style="display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--border,#e5e7eb)">' // flex-direction:row : la classe imposait une colonne centrée (25/11/2026)
@@ -1791,9 +1810,10 @@ return '<div class="finance-installment-row" style="display:flex;flex-direction:
 +(a.rang&&!a.trello&&a.etat!=='soldee'&&inv&&inv.id!=null
   ? '<input type="date" class="form-input finance-deadline-input" style="width:auto;max-width:140px;flex:0 0 auto;padding:3px 6px;font-size:12px" value="'+esc(a.date?String(a.date).slice(0,10):'')+'" title="Modifier la date de cette échéance (accord client) — Pennylane n\'est pas modifié" onchange="financeModifierDatePennylane(\''+inv.id+'\','+Number(a.rang)+',this.value)">'
     +'<span style="font-size:12px">'+(a.montant!=null?fmtCA(a.montant):'montant ?')+esc(detail)+'</span>'
-  : '<span style="font-size:12px">'+(a.date?formatDateFR(a.date):(a.trello?'d’après Trello':'date ?'))+' · '+(a.montant!=null?fmtCA(a.montant):'montant ?')+esc(detail)+'</span>')
-+'<span style="margin-left:auto;font-size:11px;font-weight:600;color:'+col+'">'+lib+'</span>'
-+'<div style="flex-basis:100%;font-size:10px;color:var(--text-muted)">Source : Pennylane'+(a.dateGcl?' · date de prélèvement GCL (Trello)':'')+(a.dateModifieeLe&&!a.dateGcl?' · date modifiée dans le dashboard':'')+((a.dateGcl||a.dateModifieeLe)&&a.dateOrigine&&String(a.dateOrigine).slice(0,10)!==String(a.date||'').slice(0,10)?' (Pennylane : '+formatDateFR(String(a.dateOrigine).slice(0,10))+')':'')+'</div>'+alerte+'</div>';
+  : '<span style="font-size:12px">'+(a.date?formatDateFR(a.date):(a.type==='reste'?'sans date':a.trello?'d’après Trello':'date ?'))+' · '+(a.montant!=null?fmtCA(a.montant):'montant ?')+esc(detail)+'</span>')
++'<span style="margin-left:auto;font-size:11px;font-weight:600;color:'+col+'">'+(a.type==='reste'?'À planifier':lib)+'</span>'
++(a.trelloPlan&&a.rang&&inv&&inv.id!=null&&a.reglePar!=='trello'?'<button type="button" class="btn-secondary" style="padding:2px 8px;font-size:11px" onclick="financeMarquerEcheanceReglee(\''+inv.id+'\','+Number(a.rang)+','+(a.reglePar==='manuel'?'false':'true')+')">'+(a.reglePar==='manuel'?'Annuler':'Marquer réglée')+'</button>':'')
++'<div style="flex-basis:100%;font-size:10px;color:var(--text-muted)">'+(a.trelloPlan?'Source : échéancier '+((data.source==='rubypayeur')?'Rubypayeur':'GoCardless')+' (Trello)'+(a.reglePar==='trello'?' · « '+esc(a.statutTrello)+' » dans Rubypayeur':'')+(a.reglePar==='manuel'?' · marquée réglée dans le dashboard':''):'Source : Pennylane')+(a.dateGcl?' · date de prélèvement GCL (Trello)':'')+(a.dateModifieeLe&&!a.dateGcl?' · date modifiée dans le dashboard':'')+((a.dateGcl||a.dateModifieeLe)&&a.dateOrigine&&String(a.dateOrigine).slice(0,10)!==String(a.date||'').slice(0,10)?' (Pennylane : '+formatDateFR(String(a.dateOrigine).slice(0,10))+')':'')+'</div>'+alerte+'</div>';
 }).join('');
 const alertes=(data.alertes||[]).map((x)=>'<div style="font-size:11px;color:#b45309">⚠ '+esc(x)+'</div>').join('');
 return '<div class="finance-pennylane-acomptes" style="margin:4px 0 8px">'+lignes+alertes+'</div>';
@@ -1915,6 +1935,16 @@ if(!res.ok){ const err=await res.json().catch(()=>({})); throw new Error(err.err
 for(const i of financeInvoicesCache)if(String(i.customerId)===String(customerId))i.apporteur=apporteur||null;
 renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache());
 showToast(apporteur?`Client rattaché à ${apporteur}`:'Client retiré du filtre');
+}catch(e){ showToast(e.message||'Échec de la mise à jour','error'); }
+}
+// (01/12/2026) Échéance d'un échéancier repris de Trello marquée réglée (ou non) : suivi seulement.
+async function financeMarquerEcheanceReglee(invoiceId,rang,regle){
+try{
+const res=await fetch(`${API}/finance/invoices/${invoiceId}/echeances/${rang}/reglement`,{method:'PUT',headers:financeHeaders(true),body:JSON.stringify({regle:!!regle})});
+if(!res.ok){ const err=await res.json().catch(()=>({})); throw new Error(err.error||'Échec de la mise à jour'); }
+await refreshOneFinanceInvoice(invoiceId);
+if(financeSelectedInvoiceId===invoiceId)openFinanceInvoiceDetail(invoiceId);
+showToast(regle?'Échéance marquée réglée':'Échéance remise à régler');
 }catch(e){ showToast(e.message||'Échec de la mise à jour','error'); }
 }
 // (25/11/2026) Date d'une échéance Pennylane modifiée dans le dashboard (Pennylane inchangé).

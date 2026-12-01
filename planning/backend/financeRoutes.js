@@ -136,6 +136,16 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     return out;
   }
 
+  // (01/12/2026) Échéances marquées réglées à la main (échéancier Rubypayeur / GCL repris de Trello).
+  function echeancesReglees(invoiceId) {
+    const rows = invoiceId == null
+      ? db.prepare('SELECT * FROM finance_echeance_reglees').all()
+      : db.prepare('SELECT * FROM finance_echeance_reglees WHERE invoice_id=?').all(invoiceId);
+    const out = new Map();
+    for (const row of rows) { const k = String(row.invoice_id); if (!out.has(k)) out.set(k, []); out.get(k).push({ rang: Number(row.rang), regleLe: row.regle_le }); }
+    return out;
+  }
+
   function shapeInvoiceRow(r, installments) {
     const echRef = computeEcheanceReference(buildEcheanceChain(r, installments));
     
@@ -198,6 +208,9 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
       deadlineManualAt: r.deadline_manual_at || null, // 25/11/2026 : priorité saisie manuelle / dates GCL Trello
 
       apporteur: r.apporteur || null, // 25/11/2026 : filtre « Alexis » (apporteur d'affaires du client)
+      // 01/12/2026 : dates modifiées et échéances réglées, par rang (échéancier repris de Trello)
+      datesEcheances: r._datesEcheances ? [...r._datesEcheances].map(([rang, d]) => ({ rang, dueDate: d.due_date, updatedAt: d.updated_at })) : [],
+      echeancesReglees: r._reglees || [],
       
       deadlineStatusId: r.deadline_status_id,
       deadline_status_id: r.deadline_status_id,
@@ -298,7 +311,8 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     }
 
     const datesParFacture = datesEcheancesModifiees();
-    return deduplicatedRows.map((r) => { r._datesEcheances = datesParFacture.get(String(r.id)); return shapeInvoiceRow(r, installmentsByInvoice[r.id] || []); });
+    const regleesParFacture = echeancesReglees();
+    return deduplicatedRows.map((r) => { r._datesEcheances = datesParFacture.get(String(r.id)); r._reglees = regleesParFacture.get(String(r.id)); return shapeInvoiceRow(r, installmentsByInvoice[r.id] || []); });
   }
   listeFacturesExport = listeFacturesDashboard;
 
@@ -364,6 +378,7 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     }));
     
     r._datesEcheances = datesEcheancesModifiees(r.id).get(String(r.id));
+    r._reglees = echeancesReglees(r.id).get(String(r.id));
     res.json(shapeInvoiceRow(r, installments));
   });
 
@@ -653,6 +668,19 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     db.prepare(`INSERT INTO finance_echeance_dates (invoice_id, rang, due_date, updated_at) VALUES (?,?,?,?)
       ON CONFLICT(invoice_id, rang) DO UPDATE SET due_date=excluded.due_date, updated_at=excluded.updated_at`).run(req.params.id, rang, d, le);
     res.json({ ok: true, rang, dueDate: d, updatedAt: le });
+  });
+
+  // (01/12/2026) Échéance de l'échéancier repris de Trello (Rubypayeur, GCL) marquée réglée
+  // ou non à la main. Ne touche ni le reste dû ni Pennylane : suivi des échéances seulement.
+  app.put('/api/finance/invoices/:id/echeances/:rang/reglement', requireFinance, (req, res) => {
+    const invoice = db.prepare('SELECT id FROM pennylane_invoices WHERE id=?').get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Facture introuvable' });
+    const rang = Number(req.params.rang);
+    if (!Number.isInteger(rang) || rang < 1 || rang > 60) return res.status(400).json({ error: 'Rang d\'échéance invalide' });
+    if (req.body.regle) db.prepare(`INSERT INTO finance_echeance_reglees (invoice_id, rang, regle_le) VALUES (?,?,datetime('now'))
+      ON CONFLICT(invoice_id, rang) DO UPDATE SET regle_le=excluded.regle_le`).run(req.params.id, rang);
+    else db.prepare('DELETE FROM finance_echeance_reglees WHERE invoice_id=? AND rang=?').run(req.params.id, rang);
+    res.json({ ok: true, rang, regle: !!req.body.regle });
   });
 
   // (25/11/2026) Apporteur d'affaires par CLIENT (filtre « Alexis ») : toutes les

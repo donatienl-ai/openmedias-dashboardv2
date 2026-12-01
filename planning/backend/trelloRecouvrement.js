@@ -61,8 +61,8 @@ const RE_RUBYPAYEUR = /rubypayeur/i;
 function estEcheancierRubypayeur(texte) { return RE_RUBYPAYEUR.test(texte || '') && /[ée]ch[ée]ancier/i.test(texte || '') && /€\s*le\s*\d{1,2}\/\d{1,2}\/\d{4}/.test(texte || ''); }
 function analyserEcheancierRubypayeur(texte) {
   if (!estEcheancierRubypayeur(texte)) return null;
-  const lignes = []; const re = /(\d[\d\s.,\u00a0\u202f]*)\s*€\s*le\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/g; let m;
-  while ((m = re.exec(texte))) { const iso = dateIsoFR(m[2], m[3], m[4]); if (iso) lignes.push({ date: iso, montant: nombreFR(m[1]) }); }
+  const lignes = []; const re = /(\d[\d\s.,\u00a0\u202f]*)\s*€\s*le\s*(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s*[-–]\s*([^\n*]{1,30}))?/g; let m;
+  while ((m = re.exec(texte))) { const iso = dateIsoFR(m[2], m[3], m[4]); if (iso) lignes.push({ date: iso, montant: nombreFR(m[1]), statut: String(m[5] || '').trim() || null }); }
   return lignes.length ? { lignes, remplace: null } : null;
 }
 function analyserCommentaireGcl(texte) {
@@ -107,7 +107,7 @@ function planGcl(commentaires) {
       const idx = plan.lignes.map((l, i) => (cible && l.date === cible ? i : -1)).filter((i) => i >= 0);
       if (idx.length) {
         const nouvelles = a.lignes.map((l) => l.date);
-        idx.forEach((i, k) => { plan.lignes[i] = { date: nouvelles[Math.min(k, nouvelles.length - 1)], montant: plan.lignes[i].montant }; });
+        idx.forEach((i, k) => { plan.lignes[i] = { date: nouvelles[Math.min(k, nouvelles.length - 1)], montant: plan.lignes[i].montant, statut: plan.lignes[i].statut || null }; });
         plan.lignes.sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : 0));
       } else plan.lignes.push(...a.lignes);
       plan.le = c.date; plan.textes.push(extrait);
@@ -931,7 +931,7 @@ function construireRapportComplet(db) {
       if (cartesGcl.length) {
         const plan = planGcl(cartesGcl.flatMap((c) => tousComms.get(c.id) || []));
         const autres = new Set(); for (const c of cartesGcl) for (const x of (facturesOuvertesParCarte.get(c.id) || [])) autres.add(x);
-        rapport.gcl.push({ id: f.id, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
+        rapport.gcl.push({ id: f.id, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], statuts: plan ? plan.lignes.map((l) => l.statut || null) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
       } }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
       if (statut || resteReel != null) rapport.decisionsTrello.push({ id: f.id, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
