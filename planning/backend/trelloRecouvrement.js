@@ -88,6 +88,29 @@ function analyserCommentaireGcl(texte) {
   if (!lignes.length) return null;
   return { lignes, remplace };
 }
+// ── Échéances réglées notées par la compta (01/12/2026) ─────────────────────
+// La compta écrit en commentaire « 1/3 le 02/11/2026 », « 2/3 le 16/11/2026 »,
+// « 1/4 et 2/4 le 23/07/2026 » quand une échéance est encaissée. Lecture stricte : le
+// commentaire ne contient QUE ça. « … > échoué le … », « impayé », « rejeté » → ignoré,
+// et un commentaire postérieur « impayé / échoué / rejeté » à la même date l'annule.
+const RE_PAIEMENT_ECHEANCE = /^((?:\d{1,2}\s*\/\s*\d{1,2}\s*(?:,|et|\+|&)?\s*)+)le\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\s*\.?$/i;
+function paiementsEcheances(commentaires) {
+  const coms = (commentaires || []).filter((c) => c && c.date).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
+  const out = [];
+  for (const c of coms) {
+    const net = String(c.texte || '').replace(/@[\w.-]+/g, ' ').replace(/[*_#>]+(?!\s*[ée]chou)/g, ' ').replace(/\s+/g, ' ').trim();
+    if (/[ée]chou|impay|rejet|annul/i.test(c.texte || '')) {
+      const d = (String(c.texte).match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/) || []);
+      const iso = d.length ? dateIsoFR(d[1], d[2], d[3]) : null;
+      if (iso) for (const p of out) if (p.date === iso && p.date <= c.date.slice(0, 10)) p.annule = true;
+      continue;
+    }
+    const m = net.match(RE_PAIEMENT_ECHEANCE); if (!m) continue;
+    const iso = dateIsoFR(m[2], m[3], m[4]); if (!iso) continue;
+    for (const f of m[1].matchAll(/(\d{1,2})\s*\/\s*(\d{1,2})/g)) { const n = Number(f[1]), sur = Number(f[2]); if (n >= 1 && sur >= n && sur <= 60) out.push({ n, m: sur, date: iso, le: c.date }); }
+  }
+  return out.filter((p) => !p.annule).map(({ n, m, date }) => ({ n, m, date }));
+}
 // Plan de prélèvement d'après les commentaires GCL d'une carte (du plus ancien au plus récent).
 function planGcl(commentaires) {
   const coms = (commentaires || []).filter((c) => c && c.date && !/^\[Pi[èe]ce jointe/.test(c.texte || '')).slice().sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -785,6 +808,7 @@ function construireRapportComplet(db) {
   rapport.liensTrello = []; // 05/11/2026 : lien de la carte Trello de chaque facture (carte ouverte en priorité)
   rapport.listesFactures = []; // 05/11/2026 : colonne Trello de cette carte (report projet / diffusion faite)
   rapport.etiquettesFactures = []; // étiquettes Trello « recouvrement » de chaque facture, pour l'affichage et la recherche
+  rapport.paiementsEch = []; // 01/12/2026 : échéances réglées notées « n/m le JJ/MM/AAAA » par la compta
   rapport.gcl = []; // 25/11/2026 : factures des cartes « GCL » (prélèvement GoCardless) + dates de prélèvement prévues
   const facturesOuvertesParCarte = new Map(); // carte → factures encore dues (un plan GCL ne s'applique qu'à une facture seule)
   for (const [fid, ents] of cartesDeFacture) for (const { carte } of ents) {
@@ -931,8 +955,28 @@ function construireRapportComplet(db) {
       if (cartesGcl.length) {
         const plan = planGcl(cartesGcl.flatMap((c) => tousComms.get(c.id) || []));
         const autres = new Set(); for (const c of cartesGcl) for (const x of (facturesOuvertesParCarte.get(c.id) || [])) autres.add(x);
-        rapport.gcl.push({ id: f.id, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], statuts: plan ? plan.lignes.map((l) => l.statut || null) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
+        // Base de suivi de l'échéancier : montant déjà couvert dans Pennylane quand l'échéancier
+        // apparaît. Ce qui est payé ensuite dans Pennylane est imputé aux échéances dans l'ordre.
+        let couvertInitial = null;
+        if (plan && plan.lignes.length >= 2 && plan.lignes.every((l) => Number(l.montant) > 0)) {
+          try {
+            const couvert = Math.max(0, Math.round((Number(f.amount) - restant(f)) * 100) / 100);
+            const b0 = db.prepare('SELECT plan_le, couvert_initial FROM finance_echeancier_base WHERE invoice_id=?').get(f.id);
+            if (!b0 || b0.plan_le !== plan.le) db.prepare(`INSERT INTO finance_echeancier_base (invoice_id, plan_le, couvert_initial) VALUES (?,?,?)
+              ON CONFLICT(invoice_id) DO UPDATE SET plan_le=excluded.plan_le, couvert_initial=excluded.couvert_initial, cree_le=datetime('now')`).run(f.id, plan.le, couvert);
+            couvertInitial = b0 && b0.plan_le === plan.le ? Number(b0.couvert_initial) : couvert;
+          } catch (e) { couvertInitial = null; }
+        }
+        rapport.gcl.push({ id: f.id, couvertInitial, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], statuts: plan ? plan.lignes.map((l) => l.statut || null) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
       } }
+    { // Échéances réglées « n/m le … » : sur une carte qui porte plusieurs factures, seulement
+      // pour la facture qui a m échéances dans sa mention Pennylane (même règle que « a/b payé »).
+      const vus = new Set(); const ps = [];
+      for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
+        const plusieurs = (facturesOuvertesParCarte.get(carte.id) || new Set()).size > 1;
+        let nbEch = 0; if (plusieurs && echeancesLib) { try { nbEch = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEch = 0; } }
+        for (const p of paiementsEcheances(tousComms.get(carte.id) || [])) if (!plusieurs || p.m === nbEch) ps.push(p); }
+      if (ps.length) rapport.paiementsEch.push({ id: f.id, p: ps }); }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
       if (statut || resteReel != null) rapport.decisionsTrello.push({ id: f.id, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
   }
@@ -1117,7 +1161,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
       // (03/11/2026) Groupe SCP retiré du dashboard : ses avoirs non plus (ex. F7213).
       const pieceScp = new Set(db.prepare("SELECT i.invoice_number AS n FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id WHERE c.name LIKE '%SCP%'").all().map((x) => String(x.n)));
       const aVerifier = items.filter((x) => x.facture !== 'F5885' && !pieceScp.has(String(x.facture)) && !classees.has(String(x.id)));
-      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
+      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
@@ -1146,6 +1190,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
 module.exports.normNom = normNom;
 module.exports.analyserCommentaireGcl = analyserCommentaireGcl;
 module.exports.planGcl = planGcl;
+module.exports.paiementsEcheances = paiementsEcheances;
 module.exports.numerosDans = numerosDans;
 module.exports._etat = etat;
 module.exports._construireRapport = construireRapport;
