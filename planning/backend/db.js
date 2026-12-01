@@ -246,6 +246,29 @@ try { db.exec('ALTER TABLE finance_invoice_installments ADD COLUMN paid_amount R
 try { db.exec('ALTER TABLE pennylane_invoices ADD COLUMN deadline_status_id INTEGER'); } catch(e) {}
 // Mention spéciale Pennylane : c'est là que sont écrits les acomptes / échéances (13/10/2026)
 try { db.exec('ALTER TABLE pennylane_invoices ADD COLUMN special_mention TEXT'); } catch(e) {}
+// Stabilisation recouvrement (25/11/2026) :
+// - date du dernier changement manuel de l'échéance de la facture et des échéances
+//   ajoutées : une date saisie à la main après le dernier commentaire « GCL » de
+//   Trello l'emporte sur la date de prélèvement lue dans Trello ;
+// - dates modifiées des échéances lues dans Pennylane (mention spéciale, en lecture
+//   seule côté Pennylane) : surcharge stockée dans le dashboard, par rang ;
+// - apporteur d'affaires par client (filtre « Alexis »).
+try { db.exec('ALTER TABLE pennylane_invoices ADD COLUMN deadline_manual_at TEXT'); } catch(e) {}
+try { db.exec('ALTER TABLE finance_invoice_installments ADD COLUMN updated_at TEXT'); } catch(e) {}
+db.exec(`
+CREATE TABLE IF NOT EXISTS finance_echeance_dates (
+invoice_id TEXT NOT NULL REFERENCES pennylane_invoices(id) ON DELETE CASCADE,
+rang INTEGER NOT NULL,
+due_date TEXT NOT NULL,
+updated_at TEXT DEFAULT (datetime('now')),
+PRIMARY KEY (invoice_id, rang)
+);
+CREATE TABLE IF NOT EXISTS finance_apporteurs (
+customer_id TEXT PRIMARY KEY,
+apporteur TEXT NOT NULL,
+updated_at TEXT DEFAULT (datetime('now'))
+);
+`);
 
 let justAddedCompteRegle = false;
 try {
@@ -343,7 +366,13 @@ const MEDIAS = Object.keys(SLOTS_PAR_MEDIA);
 const CHANNELS = ['Instagram', 'LinkedIn', 'YouTube', 'Newsletter'];
 const SOCIAL_POST_STATUSES = ['a_faire', 'pret', 'publie'];
 // report_projet ajouté le 15/10/2026 (demande Lina) : projet reporté, suivi à part comme un litige.
-const FINANCE_INTERNAL_STATUSES = ['a_relancer', 'en_cours', 'douteux', 'litige', 'report_projet', 'promesse_paiement', 'solde'];
+// a_venir et pas_de_date_tournage ajoutés le 25/11/2026 (stabilisation) :
+// - a_venir : échéance après la quinzaine de travail. Calculé automatiquement à
+//   l'affichage (comme « Relancé ») ; peut aussi être choisi dans la liste ;
+// - pas_de_date_tournage : dossier suivi en direct par la compta, le client paiera
+//   une fois le tournage passé. Neutralisé comme un report projet (hors « À relancer »
+//   et hors retard), compté dans l'encours, affiché dans « À venir ».
+const FINANCE_INTERNAL_STATUSES = ['a_relancer', 'a_venir', 'en_cours', 'douteux', 'litige', 'report_projet', 'pas_de_date_tournage', 'promesse_paiement', 'solde'];
 
 const SOUS_MEDIAS_SPECIALISES = {
 "Figaro Sport": ["Article digital", "Immersion"],

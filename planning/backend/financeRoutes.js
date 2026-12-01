@@ -3,16 +3,38 @@
 let echeancesPennylane = null;
 try { echeancesPennylane = require('./echeancesPennylane'); } catch (e) { console.warn('[finance] echeancesPennylane indisponible :', e.message); }
 
+// (25/11/2026) Dates des échéances Pennylane modifiées dans le dashboard (accord client
+// sans nouvelle facture) : r._datesEcheances = Map rang → { due_date, updated_at }.
+// La date modifiée remplace celle de la mention spéciale ; l'état (en retard / à venir)
+// est recalculé avec la nouvelle date. Rien n'est écrit dans Pennylane.
+function appliquerDatesModifiees(res, dates, aujourdhui) {
+  if (!dates || !dates.size || !res || !Array.isArray(res.acomptes)) return res;
+  const acomptes = res.acomptes.map((a) => {
+    const d = dates.get(Number(a.rang));
+    if (!d || !d.due_date) return a;
+    const regle = Number(a.regle) || 0;
+    let etat = a.etat;
+    if (a.montant != null && a.regle != null) {
+      if (regle >= a.montant - 0.01) etat = 'soldee';
+      else if (d.due_date < aujourdhui) etat = 'en_retard';
+      else if (regle > 0) etat = 'partielle';
+      else etat = 'a_venir';
+    }
+    return { ...a, date: d.due_date, dateOrigine: a.date || null, dateModifieeLe: d.updated_at || null, etat };
+  });
+  return { ...res, acomptes };
+}
 function echeancesPennylaneDe(r) {
   if (!echeancesPennylane || !r || !r.special_mention) return { acomptes: [], alertes: [] };
   try {
-    return echeancesPennylane.calculerEcheances({
+    const aujourdhui = new Date().toISOString().slice(0, 10);
+    return appliquerDatesModifiees(echeancesPennylane.calculerEcheances({
       mention: r.special_mention,
       montantTtc: r.amount,
       restant: r.remaining_amount,
       status: r.status,
-      aujourdhui: new Date().toISOString().slice(0, 10),
-    });
+      aujourdhui,
+    }), r._datesEcheances, aujourdhui);
   } catch (e) {
     return { acomptes: [], alertes: ['Lecture des acomptes impossible : ' + e.message] };
   }
@@ -100,6 +122,20 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     return n;
   }
 
+  // (25/11/2026) Dates modifiées des échéances Pennylane, par facture puis par rang.
+  function datesEcheancesModifiees(invoiceId) {
+    const rows = invoiceId == null
+      ? db.prepare('SELECT * FROM finance_echeance_dates').all()
+      : db.prepare('SELECT * FROM finance_echeance_dates WHERE invoice_id=?').all(invoiceId);
+    const out = new Map();
+    for (const row of rows) {
+      const k = String(row.invoice_id);
+      if (!out.has(k)) out.set(k, new Map());
+      out.get(k).set(Number(row.rang), { due_date: row.due_date, updated_at: row.updated_at });
+    }
+    return out;
+  }
+
   function shapeInvoiceRow(r, installments) {
     const echRef = computeEcheanceReference(buildEcheanceChain(r, installments));
     
@@ -159,6 +195,9 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
       
       deadlineManual: !!r.deadline_manual,
       deadline_manual: !!r.deadline_manual,
+      deadlineManualAt: r.deadline_manual_at || null, // 25/11/2026 : priorité saisie manuelle / dates GCL Trello
+
+      apporteur: r.apporteur || null, // 25/11/2026 : filtre « Alexis » (apporteur d'affaires du client)
       
       deadlineStatusId: r.deadline_status_id,
       deadline_status_id: r.deadline_status_id,
@@ -212,9 +251,11 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
         c.name AS customer_name, c.email AS customer_email, c.phone AS customer_phone,
         c.contact_name AS contact_name, c.contact_email AS contact_email, c.contact_phone AS contact_phone,
         lr.last_relance_at AS last_relance_at,
-        ds.label AS deadline_status_label, ds.color AS deadline_status_color
+        ds.label AS deadline_status_label, ds.color AS deadline_status_color,
+        ap.apporteur AS apporteur
       FROM pennylane_invoices i
       LEFT JOIN pennylane_customers c ON c.id = i.customer_id
+      LEFT JOIN finance_apporteurs ap ON ap.customer_id = i.customer_id
       LEFT JOIN (
         SELECT invoice_id, MAX(created_at) AS last_relance_at
         FROM finance_relances
@@ -252,10 +293,12 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
         statusId: row.status_id,
         statusLabel: row.status_label || null,
         statusColor: row.status_color || null,
+        updatedAt: row.updated_at || row.created_at || null,
       });
     }
 
-    return deduplicatedRows.map((r) => shapeInvoiceRow(r, installmentsByInvoice[r.id] || []));
+    const datesParFacture = datesEcheancesModifiees();
+    return deduplicatedRows.map((r) => { r._datesEcheances = datesParFacture.get(String(r.id)); return shapeInvoiceRow(r, installmentsByInvoice[r.id] || []); });
   }
   listeFacturesExport = listeFacturesDashboard;
 
@@ -284,9 +327,11 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
         c.name AS customer_name, c.email AS customer_email, c.phone AS customer_phone,
         c.contact_name AS contact_name, c.contact_email AS contact_email, c.contact_phone AS contact_phone,
         lr.last_relance_at AS last_relance_at,
-        ds.label AS deadline_status_label, ds.color AS deadline_status_color
+        ds.label AS deadline_status_label, ds.color AS deadline_status_color,
+        ap.apporteur AS apporteur
       FROM pennylane_invoices i
       LEFT JOIN pennylane_customers c ON c.id = i.customer_id
+      LEFT JOIN finance_apporteurs ap ON ap.customer_id = i.customer_id
       LEFT JOIN (
         SELECT invoice_id, MAX(created_at) AS last_relance_at
         FROM finance_relances
@@ -315,8 +360,10 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
       statusId: row.status_id,
       statusLabel: row.status_label || null,
       statusColor: row.status_color || null,
+      updatedAt: row.updated_at || row.created_at || null,
     }));
     
+    r._datesEcheances = datesEcheancesModifiees(r.id).get(String(r.id));
     res.json(shapeInvoiceRow(r, installments));
   });
 
@@ -398,7 +445,7 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     const note = req.body.note ? String(req.body.note).trim() : null;
     const r = db.prepare('INSERT INTO finance_relances (invoice_id, canal, note, auteur) VALUES (?,?,?,?)')
       .run(req.params.id, canal, note, req.commercial.nom);
-    if (invoice.internal_status === 'a_relancer') {
+    if (invoice.internal_status === 'a_relancer' || invoice.internal_status === 'a_venir') {
       db.prepare("UPDATE pennylane_invoices SET internal_status='en_cours' WHERE id=?").run(req.params.id);
     }
     res.status(201).json(db.prepare('SELECT * FROM finance_relances WHERE id=?').get(r.lastInsertRowid));
@@ -415,9 +462,11 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     }
     let deadline = existing.deadline;
     let deadlineManual = existing.deadline_manual;
+    let deadlineManualAt = existing.deadline_manual_at || null;
     if (req.body.deadline !== undefined) {
       const d = String(req.body.deadline).trim();
       if (!DEADLINE_RE.test(d)) return res.status(400).json({ error: 'Date d\'échéance invalide (attendu AAAA-MM-JJ)' });
+      if (d !== existing.deadline) deadlineManualAt = new Date().toISOString();
       deadline = d;
       deadlineManual = 1;
     }
@@ -425,8 +474,8 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     if (deadlineStatusId === false) return res.status(400).json({ error: 'Statut d\'échéance introuvable' });
     if (deadlineStatusId === null) deadlineStatusId = defaultInstallmentStatusId();
     const manuelLe = req.body.internalStatus !== undefined ? new Date().toISOString() : (existing.internal_status_manual_at || null);
-    db.prepare('UPDATE pennylane_invoices SET internal_status=?, deadline=?, deadline_manual=?, deadline_status_id=?, internal_status_manual_at=? WHERE id=?')
-      .run(internalStatus, deadline, deadlineManual, deadlineStatusId === undefined ? existing.deadline_status_id : deadlineStatusId, manuelLe, req.params.id);
+    db.prepare('UPDATE pennylane_invoices SET internal_status=?, deadline=?, deadline_manual=?, deadline_manual_at=?, deadline_status_id=?, internal_status_manual_at=? WHERE id=?')
+      .run(internalStatus, deadline, deadlineManual, deadlineManualAt, deadlineStatusId === undefined ? existing.deadline_status_id : deadlineStatusId, manuelLe, req.params.id);
     maybeAutoSolde(req.params.id);
     res.json(db.prepare('SELECT * FROM pennylane_invoices WHERE id=?').get(req.params.id));
   });
@@ -498,6 +547,7 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
       statusLabel: row.status_label || null,
       statusColor: row.status_color || null,
       createdAt: row.created_at,
+      updatedAt: row.updated_at || row.created_at || null,
     };
   }
 
@@ -539,8 +589,9 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     if (Number.isNaN(paidAmount) || paidAmount < 0) return res.status(400).json({ error: 'Montant réglé invalide' });
     const label = req.body.label ? String(req.body.label).trim() : null;
     const paid = paidAmount >= amount ? 1 : 0;
-    const r = db.prepare('INSERT INTO finance_invoice_installments (invoice_id, label, due_date, amount, paid, paid_amount, status_id) VALUES (?,?,?,?,?,?,?)')
-      .run(req.params.id, label, dueDate, amount, paid, paidAmount, statusId);
+    if (!DEADLINE_RE.test(dueDate)) return res.status(400).json({ error: 'Date d\'échéance invalide (attendu AAAA-MM-JJ)' });
+    const r = db.prepare('INSERT INTO finance_invoice_installments (invoice_id, label, due_date, amount, paid, paid_amount, status_id, updated_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(req.params.id, label, dueDate, amount, paid, paidAmount, statusId, new Date().toISOString());
     maybeAutoSolde(req.params.id);
     res.status(201).json(shapeInstallment(installmentWithStatus(r.lastInsertRowid)));
   });
@@ -559,9 +610,18 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     } else if (statusId !== undefined && isStatusReglee(statusId)) {
       paidAmount = existing.amount;
     }
+    // (25/11/2026) date de l'échéance modifiable (accord client sans nouvelle facture).
+    let dueDate = existing.due_date;
+    let majLe = existing.updated_at || null;
+    if (req.body.dueDate !== undefined) {
+      const d = String(req.body.dueDate).trim();
+      if (!DEADLINE_RE.test(d)) return res.status(400).json({ error: 'Date d\'échéance invalide (attendu AAAA-MM-JJ)' });
+      if (d !== existing.due_date) majLe = new Date().toISOString();
+      dueDate = d;
+    }
     const paid = paidAmount >= existing.amount ? 1 : 0;
-    db.prepare('UPDATE finance_invoice_installments SET paid=?, paid_amount=?, status_id=? WHERE id=?')
-      .run(paid, paidAmount, statusId === undefined ? existing.status_id : statusId, existing.id);
+    db.prepare('UPDATE finance_invoice_installments SET paid=?, paid_amount=?, status_id=?, due_date=?, updated_at=? WHERE id=?')
+      .run(paid, paidAmount, statusId === undefined ? existing.status_id : statusId, dueDate, majLe, existing.id);
     maybeAutoSolde(req.params.id);
     res.json(shapeInstallment(installmentWithStatus(existing.id)));
   });
@@ -574,6 +634,88 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     maybeAutoSolde(req.params.id);
     res.status(204).end();
   });
+
+  // (25/11/2026) Date modifiée d'une échéance lue dans Pennylane (mention spéciale) :
+  // stockée dans le dashboard, Pennylane n'est pas modifié. Une date vide revient à
+  // la date de Pennylane.
+  app.put('/api/finance/invoices/:id/echeances-pennylane/:rang', requireFinance, (req, res) => {
+    const invoice = db.prepare('SELECT id FROM pennylane_invoices WHERE id=?').get(req.params.id);
+    if (!invoice) return res.status(404).json({ error: 'Facture introuvable' });
+    const rang = Number(req.params.rang);
+    if (!Number.isInteger(rang) || rang < 1 || rang > 60) return res.status(400).json({ error: 'Rang d\'échéance invalide' });
+    const d = String(req.body.dueDate || '').trim();
+    if (!d) {
+      db.prepare('DELETE FROM finance_echeance_dates WHERE invoice_id=? AND rang=?').run(req.params.id, rang);
+      return res.json({ ok: true, rang, dueDate: null });
+    }
+    if (!DEADLINE_RE.test(d)) return res.status(400).json({ error: 'Date d\'échéance invalide (attendu AAAA-MM-JJ)' });
+    const le = new Date().toISOString();
+    db.prepare(`INSERT INTO finance_echeance_dates (invoice_id, rang, due_date, updated_at) VALUES (?,?,?,?)
+      ON CONFLICT(invoice_id, rang) DO UPDATE SET due_date=excluded.due_date, updated_at=excluded.updated_at`).run(req.params.id, rang, d, le);
+    res.json({ ok: true, rang, dueDate: d, updatedAt: le });
+  });
+
+  // (25/11/2026) Apporteur d'affaires par CLIENT (filtre « Alexis ») : toutes les
+  // factures du client remontent sous le filtre, y compris les futures.
+  const APPORTEUR_RE = /^[\p{L}][\p{L}\p{N} '’.-]{0,39}$/u;
+  app.put('/api/finance/customers/:customerId/apporteur', requireFinance, (req, res) => {
+    const client = db.prepare('SELECT id FROM pennylane_customers WHERE id=?').get(req.params.customerId);
+    if (!client) return res.status(404).json({ error: 'Client introuvable' });
+    const apporteur = String(req.body.apporteur || '').trim();
+    if (!apporteur) {
+      db.prepare('DELETE FROM finance_apporteurs WHERE customer_id=?').run(req.params.customerId);
+      return res.json({ ok: true, apporteur: null });
+    }
+    if (!APPORTEUR_RE.test(apporteur)) return res.status(400).json({ error: 'Nom d\'apporteur invalide' });
+    db.prepare(`INSERT INTO finance_apporteurs (customer_id, apporteur, updated_at) VALUES (?,?,datetime('now'))
+      ON CONFLICT(customer_id) DO UPDATE SET apporteur=excluded.apporteur, updated_at=excluded.updated_at`).run(req.params.customerId, apporteur);
+    res.json({ ok: true, apporteur });
+  });
+
+  // Import d'une liste de numéros de facture : le client de chaque facture est
+  // rattaché à l'apporteur. Renvoie les numéros introuvables, rien n'est supprimé.
+  app.post('/api/finance/apporteurs/import', requireFinance, (req, res) => {
+    const apporteur = String(req.body.apporteur || '').trim();
+    if (!APPORTEUR_RE.test(apporteur)) return res.status(400).json({ error: 'Nom d\'apporteur invalide' });
+    const numeros = Array.isArray(req.body.factures) ? req.body.factures.map((x) => String(x || '').toUpperCase().replace(/\s|-/g, '')).filter(Boolean) : [];
+    if (!numeros.length) return res.status(400).json({ error: 'Liste de factures vide' });
+    res.json(importerApporteur(apporteur, numeros));
+  });
+  function importerApporteur(apporteur, numeros) {
+    const trouver = db.prepare("SELECT customer_id FROM pennylane_invoices WHERE UPPER(REPLACE(REPLACE(invoice_number,' ',''),'-',''))=? AND customer_id IS NOT NULL LIMIT 1");
+    const poser = db.prepare(`INSERT INTO finance_apporteurs (customer_id, apporteur, updated_at) VALUES (?,?,datetime('now'))
+      ON CONFLICT(customer_id) DO UPDATE SET apporteur=excluded.apporteur, updated_at=excluded.updated_at`);
+    const clients = new Set(); const introuvables = [];
+    db.transaction(() => {
+      for (const n of numeros) {
+        const row = trouver.get(n);
+        if (!row) { introuvables.push(n); continue; }
+        if (!clients.has(row.customer_id)) poser.run(row.customer_id, apporteur);
+        clients.add(row.customer_id);
+      }
+    })();
+    return { apporteur, clients: clients.size, factures: numeros.length - introuvables.length, introuvables };
+  }
+  // Liste fournie par la compta (fichier data/apporteurs.json, { "Alexis": ["F1234", …] }) :
+  // appliquée au démarrage, sans écraser un client déjà rattaché à la main.
+  try {
+    const fichier = require('path').join(__dirname, 'data', 'apporteurs.json');
+    if (require('fs').existsSync(fichier)) {
+      const liste = JSON.parse(require('fs').readFileSync(fichier, 'utf8'));
+      const dejaPose = db.prepare('SELECT 1 FROM finance_apporteurs WHERE customer_id=?');
+      const trouver = db.prepare("SELECT customer_id FROM pennylane_invoices WHERE UPPER(REPLACE(REPLACE(invoice_number,' ',''),'-',''))=? AND customer_id IS NOT NULL LIMIT 1");
+      const poser = db.prepare("INSERT OR IGNORE INTO finance_apporteurs (customer_id, apporteur) VALUES (?,?)");
+      for (const [apporteur, numeros] of Object.entries(liste || {})) {
+        if (!APPORTEUR_RE.test(apporteur) || !Array.isArray(numeros)) continue;
+        let n = 0;
+        for (const num of numeros) {
+          const row = trouver.get(String(num || '').toUpperCase().replace(/\s|-/g, ''));
+          if (row && !dejaPose.get(row.customer_id)) { poser.run(row.customer_id, apporteur); n++; }
+        }
+        if (n) console.log(`[FINANCE] apporteur ${apporteur} : ${n} client(s) rattaché(s) depuis data/apporteurs.json`);
+      }
+    }
+  } catch (e) { console.warn('[FINANCE] data/apporteurs.json illisible :', e.message); }
 
   app.get('/api/finance/installment-statuses', requireFinance, (req, res) => {
     res.json(db.prepare('SELECT * FROM finance_installment_statuses ORDER BY sort_order ASC, id ASC').all());

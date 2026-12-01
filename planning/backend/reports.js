@@ -392,10 +392,13 @@ function setupReports(db) {
       if ((x.c || []).some((c) => c.promesse && c.dp && c.dp >= aujourdhuiTxt)) promessesEnCours.add(String(x.id));
     }
     const debutJour = new Date(); debutJour.setHours(0, 0, 0, 0);
-    // Fenêtre « à échoir » : 15 jours à partir du lundi de la semaine en cours,
-    // pour que la liste reste la même toute la semaine.
+    // Fenêtre « à échoir » = quinzaine de travail de la compta (25/11/2026) : du lundi
+    // de semaine ISO impaire au dimanche de la semaine suivante, comme le dashboard.
     const lundi = new Date(debutJour); lundi.setDate(lundi.getDate() - ((lundi.getDay() + 6) % 7));
-    const finFenetre = new Date(lundi); finFenetre.setDate(finFenetre.getDate() + 14);
+    { const t = new Date(Date.UTC(lundi.getFullYear(), lundi.getMonth(), lundi.getDate())); t.setUTCDate(t.getUTCDate() + 3);
+      const semaine = Math.ceil(((t - new Date(Date.UTC(t.getUTCFullYear(), 0, 1))) / 86400000 + 1) / 7);
+      if (semaine % 2 === 0) lundi.setDate(lundi.getDate() - 7); }
+    const finFenetre = new Date(lundi); finFenetre.setDate(finFenetre.getDate() + 13);
     const finFenetreTxt = `${finFenetre.getFullYear()}-${String(finFenetre.getMonth() + 1).padStart(2, '0')}-${String(finFenetre.getDate()).padStart(2, '0')}`;
     const dateFr = (iso) => { const s = String(iso || '').slice(0, 10); return s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : ''; };
 
@@ -417,7 +420,7 @@ function setupReports(db) {
       const ligne = { id: f.id, invoice_number: numero, customer_name: f.customerName || '', contact_name: f.contactName || '', contact_email: f.contactEmail || '', contact_phone: f.contactPhone || '', remaining_amount: reste, daysLate: f.daysLate };
       if (statut === 'litige') { litiges.push(ligne); continue; }
       if (statut === 'report_projet') { totalReport += reste; nbReport++; continue; }
-      if (statut && statut !== 'a_relancer' && statut !== 'en_cours' && statut !== 'promesse_paiement') continue;
+      if (statut && statut !== 'a_relancer' && statut !== 'a_venir' && statut !== 'en_cours' && statut !== 'promesse_paiement') continue; // pas_de_date_tournage : hors relances, comme un report (25/11/2026)
       // Acompte échu non payé = retard, comme le dashboard. Pas quand Trello a
       // déjà recalculé les parts payées (le dashboard s'appuie alors sur Trello).
       let jours = f.daysLate || 0;
