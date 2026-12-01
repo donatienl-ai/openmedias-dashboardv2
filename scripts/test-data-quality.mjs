@@ -82,7 +82,7 @@ test('les routes finance extraites conservent leur contrôle d’accès avant ch
   const app=Object.fromEntries(['get','post','put','patch','delete'].map(method=>[method,(url,...handlers)=>registered.push({method,url,handlers})]));
   const guard=()=>{};
   registerFinanceRoutes(app,{db:{},pennylane:{},requireFinance:guard,FINANCE_INTERNAL_STATUSES:[],sansModules:true});
-  assert.equal(registered.length,23);
+  assert.equal(registered.length,24);
   for(const route of registered){assert.equal(route.handlers[0],guard);assert.ok(route.url.startsWith('/api/finance/'));}
   assert.ok(registered.some(r=>r.method==='post'&&r.url==='/api/finance/sync'));
   assert.ok(registered.some(r=>r.method==='get'&&r.url==='/api/finance/invoices/:id/pdf'));
@@ -99,6 +99,7 @@ test('les routes finance extraites conservent leur contrôle d’accès avant ch
   assert.ok(registered.some(r=>r.method==='put'&&r.url==='/api/finance/invoices/:id/echeances-pennylane/:rang'));
   assert.ok(registered.some(r=>r.method==='put'&&r.url==='/api/finance/customers/:customerId/apporteur'));
   assert.ok(registered.some(r=>r.method==='post'&&r.url==='/api/finance/apporteurs/import'));
+  assert.ok(registered.some(r=>r.method==='put'&&r.url==='/api/finance/invoices/:id/echeances/:rang/reglement'));
 });
 
 test('un objectif modifié est visible immédiatement même lorsque les chiffres restent en cache',async()=>{

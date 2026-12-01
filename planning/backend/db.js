@@ -263,6 +263,18 @@ due_date TEXT NOT NULL,
 updated_at TEXT DEFAULT (datetime('now')),
 PRIMARY KEY (invoice_id, rang)
 );
+CREATE TABLE IF NOT EXISTS finance_echeance_reglees (
+invoice_id TEXT NOT NULL REFERENCES pennylane_invoices(id) ON DELETE CASCADE,
+rang INTEGER NOT NULL,
+regle_le TEXT DEFAULT (datetime('now')),
+PRIMARY KEY (invoice_id, rang)
+);
+CREATE TABLE IF NOT EXISTS finance_echeancier_base (
+invoice_id TEXT PRIMARY KEY REFERENCES pennylane_invoices(id) ON DELETE CASCADE,
+plan_le TEXT NOT NULL,
+couvert_initial REAL NOT NULL,
+cree_le TEXT DEFAULT (datetime('now'))
+);
 CREATE TABLE IF NOT EXISTS finance_apporteurs (
 customer_id TEXT PRIMARY KEY,
 apporteur TEXT NOT NULL,
