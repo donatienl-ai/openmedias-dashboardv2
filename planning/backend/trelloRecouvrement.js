@@ -738,11 +738,17 @@ function construireRapportComplet(db) {
         // Pennylane de b échéances (ex. F7359 « 1/3 payé » : 50 % / 25 % / 25 %), les a premières
         // échéances sont payées — et non a/b du montant total.
         const mFr = String(etiq || '').toLowerCase().match(/^(\d)\s*\/\s*(\d)\s+pay/);
-        let acEch = [];
-        if (mFr && invsFr.length === 1 && echeancesLib) { try { acEch = echeancesLib.lireAcomptes(invsFr[0].special_mention || '', Number(invsFr[0].amount)) || []; } catch (e) { acEch = []; } }
-        if (mFr && acEch.length === Number(mFr[2]) && acEch.every((x) => Number(x.montant) > 0)) {
+        // (01/12/2026, F7469) Avec plusieurs factures sur la carte (ex. facture en 3 acomptes +
+        // facture d'upsell sous-titres), « 2/3 payé » vise la facture qui a 3 échéances, pas la
+        // somme des factures : avant, 2/3 de 7 176 € + 504 € = 5 120 € étaient imputés à F7469,
+        // d'où un faux paiement partiel de 336 € sur son 3e acompte. Les autres factures de la
+        // carte gardent le reste dû de Pennylane.
+        const lireEch = (f) => { if (!echeancesLib) return []; try { return echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []; } catch (e) { return []; } };
+        const avecEch = mFr ? invsFr.map((f) => ({ f, ac: lireEch(f) })).filter((x) => x.ac.length === Number(mFr[2]) && x.ac.every((y) => Number(y.montant) > 0)) : [];
+        if (avecEch.length === 1) {
+          const { f: f0, ac: acEch } = avecEch[0];
           const payeEch = acEch.slice(0, Number(mFr[1])).reduce((s, x) => s + Number(x.montant), 0);
-          const f0 = invsFr[0]; res.get(String(f0.id)).frac = Math.round(Math.max(0, Number(f0.amount) - payeEch) * 100) / 100;
+          res.get(String(f0.id)).frac = Math.round(Math.max(0, Number(f0.amount) - payeEch) * 100) / 100;
         } else {
           let paye = invsFr.reduce((s, f) => s + Number(f.amount), 0) * part;
           for (const f of invsFr) { const a = Math.min(Number(f.amount), paye); paye -= a; res.get(String(f.id)).frac = Math.round((Number(f.amount) - a) * 100) / 100; }

@@ -1478,6 +1478,7 @@ document.getElementById('modal-body').innerHTML=`
 <div style="font-size:13px">${inv.customerName||'—'}</div>
 <div style="font-size:12px;color:var(--text-muted);margin-top:2px">${inv.contactName?`${inv.contactName} · `:''}${inv.contactEmail||inv.customerEmail||''}${(inv.contactPhone||inv.customerPhone)?` · ${inv.contactPhone||inv.customerPhone}`:''}</div>
 ${financeClientSnapshotHtml(inv)}
+${financeFacturesProjetHtml(inv)}
 </div>
 <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:10px">
 <div><div class="form-label">Émission</div>${formatDateFR(inv.dateEmission)}</div>
@@ -1519,6 +1520,25 @@ ${newInstallmentStatusPillHtml}
 // propres factures suivies (jamais un score externe ou une évaluation IA) —
 // n'affiche rien si ce client n'a pas d'autre facture ouverte en ce moment,
 // pour ne pas polluer la fiche d'un encadré vide/inutile.
+// (01/12/2026, F7469) Autres factures de la même carte Trello (ex. upsell sous-titres à
+// côté d'une facture en 3 acomptes) : listées avec leur PDF. Chaque facture garde ses
+// propres échéances et son reste dû ; ce bloc sert seulement à voir le projet en entier.
+function financeFacturesProjetHtml(inv){
+const u=financeLiensTrello.get(String(inv&&inv.id)); if(!u)return '';
+const autres=financeInvoicesCache.filter((i)=>String(i.id)!==String(inv.id)&&financeLiensTrello.get(String(i.id))===u&&!(i.status&&['cancelled','draft'].includes(i.status)));
+if(!autres.length)return '';
+autres.sort((a,b)=>String(a.dateEmission||'').localeCompare(String(b.dateEmission||'')));
+const reste=(i)=>Number(i.remainingAmountTtc!=null?i.remainingAmountTtc:(i.remainingAmount||0))||0;
+const ttc=(i)=>Number(i.amountTtc!=null?i.amountTtc:i.amount)||0;
+const lignes=autres.map((i)=>{ const solde=reste(i)<=1||i.internalStatus==='solde'||i.status==='paid';
+  return `<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:6px 0;border-bottom:1px solid var(--border);font-size:12px">
+<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber||'')}</a>
+<span style="color:var(--text-muted)">émise le ${formatDateFR(i.dateEmission)}</span>
+<span>${fmtCA(ttc(i))} TTC</span>
+<span style="color:${solde?'var(--green)':'var(--accent)'};font-weight:600">${solde?'Soldée':'reste '+fmtCA(reste(i))}</span>
+<button type="button" class="btn-secondary" style="margin-left:auto;padding:4px 10px;font-size:12px" onclick="viewFinanceInvoicePdf('${financeEscHtml(i.id)}')">📄 PDF</button></div>`; }).join('');
+return `<div class="finance-detail-section"><div class="form-label">Autres factures du projet (même carte Trello)</div>${lignes}<div style="font-size:11px;color:var(--text-muted);margin-top:4px">Chaque facture garde ses propres échéances et son reste dû.</div></div>`;
+}
 function financeClientSnapshotHtml(inv){
 if(!inv.customerId)return '';
 // Masqué quand la facture affichée est réglée (soldée, payée, reste à 0) ou est un avoir ;
