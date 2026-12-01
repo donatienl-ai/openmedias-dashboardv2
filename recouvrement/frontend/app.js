@@ -916,7 +916,7 @@ if(key==='all')return true;
 // autre système, non lié).
 if(key==='douteux_manuel')return inv.internalStatus==='douteux';
 if(key==='pas_de_date_tournage')return inv.internalStatus==='pas_de_date_tournage'; // (25/11/2026)
-if(key==='gcl')return financeEstGcl(inv); // (01/12/2026) toutes les factures GCL / échéancier Rubypayeur, soldées comprises
+if(key==='gcl')return financeEstGcl(inv)&&financeResteOuvert(inv); // (01/12/2026) GCL / échéancier Rubypayeur pas encore soldés à 100 %
 if(key==='alexis')return financeApporteur(inv)==='alexis'; // (01/12/2026) tous les clients d'Alexis, soldées comprises
 if(key==='litige_manuel')return inv.internalStatus==='litige';
 if(key==='report_projet')return inv.internalStatus==='report_projet';
@@ -987,7 +987,7 @@ ${chip('late','En retard')}
 ${chip('litige_manuel','Litige')}
 ${chip('report_projet','Report projet')}
 ${chip('pas_de_date_tournage','Pas de date de tournage','Dossiers suivis en direct par la compta : le client paiera une fois le tournage passé')}
-${chip('gcl','GCL','Prélèvement GoCardless (étiquette GCL dans Trello) ou échéancier Rubypayeur : toutes les factures, soldées comprises')}
+${chip('gcl','GCL','Prélèvement GoCardless (étiquette GCL dans Trello) ou échéancier Rubypayeur : factures pas encore soldées, avec l\'avancement des échéances')}
 ${chip('alexis','Alexis','Clients apportés par Alexis : toutes leurs factures, soldées comprises')}
 ${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>financeActiveFilters.has(k)).map(([k,l])=>chip(k,l+' ✕','Cliquer pour retirer')).join('')}<select class="finance-tab" title="Ajouter une vue" onchange="financeAjouterFiltre(this.value);this.value=''" style="cursor:pointer;width:auto;max-width:130px;flex:0 0 auto"><option value="">Plus ▾</option>${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>!financeActiveFilters.has(k)).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>${(financeActiveFilters.size>1||!financeActiveFilters.has('all'))?`<button type="button" class="finance-tab" style="opacity:.7" onclick="financeReinitFiltres()" title="Revenir à « À recouvrer » seul">Réinitialiser</button>`:''}
 `;
