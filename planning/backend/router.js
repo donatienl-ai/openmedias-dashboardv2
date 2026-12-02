@@ -1721,6 +1721,25 @@ app.post('/api/admin/test-report', (req, res) => {
   res.json({ success: true, message: `Rapport "${type}" déclenché, vérifie ta boîte mail` });
 });
 
+// ── MAILS RECOUVREMENT v2 (01/12/2026, Marion) : aperçu et envoi de test ────────
+// Aperçu dans le navigateur (rien n'est envoyé) : /api/finance/recouvrement/mail-v2?type=lundi|quotidien|recap
+// Envoi de test, uniquement aux destinataires v2 (Marion pendant le test) : même adresse + &envoyer=1
+app.get('/api/finance/recouvrement/mail-v2', requireFinance, (req, res) => {
+  const v2 = reports.recouvrementV2;
+  if (!v2) return res.status(503).send('Mails recouvrement v2 non initialisés');
+  const quel = ['lundi', 'quotidien', 'recap'].includes(req.query.type) ? req.query.type : 'quotidien';
+  try {
+    const envoyer = req.query.envoyer === '1';
+    const mail = v2.executer({ quel, apercu: !envoyer, force: true });
+    if (!mail) return res.status(503).send('Trello pas encore chargé, réessaie dans quelques minutes.');
+    if (envoyer) return res.json({ success: true, envoyeA: v2.destinataires(), sujet: mail.sujet });
+    res.type('html').send(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${mail.sujet.replace(/</g, '&lt;')}</title></head><body style="margin:0;background:#e2e8f0"><div style="max-width:640px;margin:0 auto;padding:12px 8px;font:13px Arial,sans-serif;color:#334155"><strong>Aperçu — rien n'est envoyé.</strong> Objet : ${mail.sujet.replace(/</g, '&lt;')}</div>${mail.html}</body></html>`);
+  } catch (e) {
+    console.error('[RECOUVREMENT v2] aperçu :', e);
+    res.status(500).send('Erreur : ' + e.message);
+  }
+});
+
 // ── ALERTE BDC EN ATTENTE > 5 JOURS OUVRÉS ────────────────────────────────────
 function joursOuvresDepuis(dateStr) {
   const start = new Date(dateStr); start.setHours(0,0,0,0);

@@ -555,13 +555,26 @@ function setupReports(db) {
     if (debut && jour >= 2 && jour <= 5) reportRelancesQuotidien();
     else reportRelancesQuotidien({ photoSeulement: true });
   }, { timezone: 'Europe/Paris' });
+  // Mails recouvrement v2 (01/12/2026, Marion) : lundi 9 h, mardi → vendredi 9 h, récap vendredi 18 h.
+  // Phase de test : envoyés seulement à RECOUVREMENT_V2_DESTINATAIRES (par défaut Marion) ; l'ancien
+  // mail ci-dessus continue pour l'équipe. Le passage de 9 h tourne aussi le week-end (photos, suivi).
+  let recouvrementV2 = null;
+  try {
+    recouvrementV2 = require('./mailsRecouvrementV2').creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinteHtml });
+    cron.schedule('5 9 * * *', () => { try { recouvrementV2.executer({ type: 'matin' }); } catch (e) { console.error('[RECOUVREMENT v2] matin :', e.message); } }, { timezone: 'Europe/Paris' });
+    cron.schedule('0 18 * * 5', () => { try { recouvrementV2.executer({ type: 'recap' }); } catch (e) { console.error('[RECOUVREMENT v2] récap :', e.message); } }, { timezone: 'Europe/Paris' });
+    // Démarrage en cours de semaine : fige tout de suite les objectifs de la période en cours
+    // (marqués « partiel »), sans rien envoyer, dès que Trello est chargé.
+    setTimeout(() => { try { recouvrementV2.preparerAujourdhui(); } catch (e) { console.warn('[RECOUVREMENT v2] démarrage :', e.message); } }, 10 * 60 * 1000).unref();
+  } catch (e) { console.error('[RECOUVREMENT v2] initialisation :', e.message); }
+
   // Test unique demandé par Lina le 05/11/2026 : envoyé à elle seule, une seule fois.
   setTimeout(() => { try { if (claimReportOnce('test_recouvrement_9h_v2_20261105')) reportRelancesQuotidien({ force: true, seulementA: 'lina.e@openmedias.fr' }); } catch (e) { console.warn('[RELANCES] test :', e.message); } }, 60 * 1000).unref();
 
 
-  console.log('📧 Reporting automatique configuré (mensuel, hebdo, aperçu N+1, kick-off lundi, à programmer lundi 14h, C-level lundi 14h, recouvrement mar-ven 9h)');
+  console.log('📧 Reporting automatique configuré (mensuel, hebdo, aperçu N+1, kick-off lundi, à programmer lundi 14h, C-level lundi 14h, recouvrement mar-ven 9h, recouvrement v2 lun-ven 9h + récap ven 18h → ' + (recouvrementV2 ? recouvrementV2.destinataires().join(', ') : 'inactif') + ')');
 
-  return { reportMensuel, reportHebdo, reportApercuMoisSuivant, reportKickoffLundi, reportAProgrammerLundi, reportAProgrammerClevel, reportRelancesQuotidien, sendMail, sendMailOnly };
+  return { reportMensuel, reportHebdo, reportApercuMoisSuivant, reportKickoffLundi, reportAProgrammerLundi, reportAProgrammerClevel, reportRelancesQuotidien, recouvrementV2, sendMail, sendMailOnly };
 }
 
 module.exports = { setupReports };
