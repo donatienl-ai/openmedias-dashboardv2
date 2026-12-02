@@ -219,6 +219,18 @@ meta=await fetch(`${API}/meta`).then(r=>r.json());
 financeInstallmentStatuses=await fetch(`${API}/finance/installment-statuses`,{headers:financeHeaders()}).then(r=>r.json()).catch(()=>[]);
 financeInstallmentStatusById=Object.fromEntries(financeInstallmentStatuses.map(s=>[s.id,s]));
 await loadFinance();
+financeOuvrirFicheDepuisLien();
+}
+// Lien « ?facture=F7301 » (mails recouvrement, 01/12/2026) : ouvre la fiche de la facture.
+// L'adresse est gardée pendant la connexion (même page), puis nettoyée.
+function financeOuvrirFicheDepuisLien(){
+  let num=null; try{ num=new URLSearchParams(location.search).get('facture'); }catch(e){ return; }
+  if(!num)return;
+  const n=String(num).trim().toUpperCase();
+  const inv=financeInvoicesCache.find((i)=>String(i.invoiceNumber||'').toUpperCase()===n);
+  try{ const u=new URL(location.href); u.searchParams.delete('facture'); history.replaceState(null,'',u.pathname+(u.search||'')+u.hash); }catch(e){}
+  if(inv)openFinanceInvoiceDetail(inv.id);
+  else alert(`Facture ${n} introuvable dans le recouvrement (soldée, ou hors du périmètre suivi).`);
 }
 
 // ── RECOUVREMENT (Pennylane) ─────────────────────────────────────────────────
