@@ -1191,7 +1191,7 @@ wrap.innerHTML=`<table>
 <td><button type="button" class="finance-invoice-link" onclick="openFinanceInvoiceDetail('${inv.id}')">${inv.invoiceNumber||inv.id}</button>${financeLienTrelloHtml(inv)}${financeEmissionDateHtml(inv)}${financeEtiquettesInfoHtml(inv)}</td>
 <td>${inv.customerName||'—'}${financeBadgesGroupeHtml(inv)}</td>
 <td>${financeContactHtml(inv)}</td>
-<td>${financeEtapeSelectHtml(inv)}${(()=>{ const m=financeAnnulationMotif(inv); return m?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">${financeEscHtml(m.court)}</div>`:''; })()}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
+<td>${financeEtapeSelectHtml(inv)}${(()=>{ const m=financeAnnulationMotif(inv); return m?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">${financeEscHtml(m.court)}${m.aVerifier?`<span style=\"display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;color:#c2410c;background:rgba(249,115,22,0.12)\">à vérifier : pas d'avoir</span>`:''}</div>`:''; })()}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
 <td>${financeSituationSelectHtml(inv)}${financePromesseHtml(inv)}</td>
 <td>${financeEcheancesResumeHtml(inv)}</td>
 <td>${financeRetardBarHtml(inv)}</td>
@@ -1607,8 +1607,12 @@ function financeResteDuInv(inv){ return Number(inv.remainingAmountTtc!=null?inv.
 function financeEstAnnulee(inv){ if(!inv||inv.status==='credit_note'||inv.status==='draft')return false; if(financeCarteAnnulations(inv))return true; if(inv.status==='cancelled')return true; return inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1; }
 function financeAnnulationMotif(inv){
   if(!inv)return null;
-  if(financeCarteAnnulations(inv)){ const r=financeResteDuInv(inv); const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul/i.test(n));
-    return {type:'projet',court:r>1?`Projet annulé · reste dû ${fmtCA(r)}`:'Projet annulé',long:`Projet annulé (liste Trello « ANNULATIONS »${et?`, étiquette « ${financeEscHtml(et)} »`:''})${r>1?` : il reste ${fmtCA(r)} à encaisser, la facture reste suivie dans « À recouvrer ».`:' : rien à encaisser.'}`}; }
+  if(financeCarteAnnulations(inv)){ const r=financeResteDuInv(inv); const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul|cl[oô]ture|rembours|doublon/i.test(n));
+    const avoir=['cancelled','partially_cancelled'].includes(inv.status); const payee=!avoir&&(inv.status==='paid'||r<=1);
+    // (07/12/2026) Carte dans ANNULATIONS mais facture encore due sans avoir : incohérence à corriger dans Trello / Pennylane.
+    const aVerifier=r>1&&!avoir;
+    const court=`Projet annulé${et?' ('+et+')':''}${r>1?' · reste dû '+fmtCA(r):(payee?' · payée':'')}`;
+    return {type:'projet',aVerifier,court,long:`Projet annulé (liste Trello « ANNULATIONS »${et?`, étiquette « ${financeEscHtml(et)} »`:''})${r>1?` : il reste ${fmtCA(r)} à encaisser, la facture reste suivie dans « À recouvrer ».`:(payee?' : facture payée.':' : rien à encaisser.')}${aVerifier?' <strong style="color:#c2410c">À vérifier : aucun avoir dans Pennylane.</strong> Faire l\'avoir, ou remettre la carte dans la bonne liste si le projet n\'est pas annulé.':''}`}; }
   if(inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1)return {type:'partiel',court:`Avoir partiel · reste dû ${fmtCA(financeResteDuInv(inv))}`,long:`Avoir partiel : il reste ${fmtCA(financeResteDuInv(inv))} à encaisser.`};
   if(inv.status!=='cancelled')return null;
   const u=financeLiensTrello.get(String(inv.id));
