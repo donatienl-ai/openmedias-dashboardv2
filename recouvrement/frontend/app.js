@@ -274,6 +274,25 @@ if(financeSortKey===key)financeSortDir=-financeSortDir;
 else{financeSortKey=key;financeSortDir=FINANCE_SORT_DEFAULT_DIR[key]||1;}
 renderFinanceInvoices();
 }
+// (07/12/2026) Ordre par défaut de la liste (quand aucune colonne n'est triée) :
+// 1. échéance aujourd'hui ; 2. en retard, du plus récent au plus ancien (1 jour, 2 jours…) ;
+// 3. échéances à venir, de la plus proche à la plus lointaine ; 4. sans échéance ouverte.
+// La date retenue est celle de la 1re échéance non réglée (acompte, échéance ajoutée,
+// prélèvement GCL), comme pour le retard et la quinzaine.
+function financeDateEcheanceRef(inv){
+  const e=financeEcheancesToutes(inv).find((x)=>!x.regle&&x.date); if(e)return e.date;
+  return inv.deadline?String(inv.deadline).slice(0,10):null;
+}
+function financeTriParEcheance(list){
+  const auj=financeIsoJour(new Date());
+  const cle=(inv)=>{ const j=inv.daysLate; const d=financeDateEcheanceRef(inv);
+    if(j!=null&&j>0)return [1,j,''];
+    if(d===auj||j===0)return [0,0,''];
+    if(d)return [2,0,d];
+    return [3,0,''];
+  };
+  return list.map((inv)=>({inv,k:cle(inv)})).sort((a,b)=>a.k[0]-b.k[0]||a.k[1]-b.k[1]||a.k[2].localeCompare(b.k[2])||((Number(b.inv.remainingAmountTtc)||0)-(Number(a.inv.remainingAmountTtc)||0))).map((x)=>x.inv);
+}
 function financeSortArrow(key){
 if(financeSortKey!==key)return '';
 return `<span class="sort-arrow">${financeSortDir===1?'▲':'▼'}</span>`;
@@ -1091,6 +1110,7 @@ if(va>vb)return 1*dir;
 return 0;
 });
 }
+else list=financeTriParEcheance(list); // (07/12/2026) ordre par défaut : échéance du jour, retards, puis prochaines échéances
 const statutOptionsHtml=(inv)=>(meta.financeInternalStatuses||[]).map(s=>`<option value="${s}" ${s===inv.internalStatus?'selected':''}>${FINANCE_STATUS_LABEL[s]||s}</option>`).join('');
 wrap.innerHTML=`<table>
 <thead><tr><th>Facture</th><th>Entreprise</th><th>Contact</th><th>Statut</th><th class="sortable-th" onclick="setFinanceSort('deadline')" title="Un point par échéance : vert réglée, rouge en retard, orange partielle, gris à venir. Détail et modification de la date dans la fiche.">Échéances${financeSortArrow('deadline')}</th><th class="sortable-th" onclick="setFinanceSort('retard')">Retard${financeSortArrow('retard')}</th><th class="sortable-th" onclick="setFinanceSort('montant')" title="Ce qu'il reste à payer sur la facture (le montant total est dans la fiche)">Reste dû TTC${financeSortArrow('montant')}</th></tr></thead>
