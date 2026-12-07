@@ -930,6 +930,7 @@ function construireRapportComplet(db) {
     const entrees = cartesDeFacture.get(String(f.id)) || [];
     const ttc = Number(f.amount) || 0, reste = restant(f);
     let statut = null, resteReel = null; const notes = []; let lien = entrees[0] ? entrees[0].carte.shortUrl : null;
+    let pdt = false; // (07/12/2026) étiquette « Pas de date de tournage »
     // (07/12/2026) Facture en plusieurs échéances (acomptes Pennylane, étiquette GCL, échéancier Rubypayeur) :
     // « virement reçu » solde l'échéance en cours, pas la facture — sauf si le montant écrit couvre le reste dû.
     let nbEchF = 0; if (echeancesLib) { try { nbEchF = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEchF = 0; } }
@@ -960,6 +961,9 @@ function construireRapportComplet(db) {
       if (statut !== 'solde' && (bas.includes('report projet') || listeReports.has(carte.idList))) {
         statut = 'report_projet'; lien = carte.shortUrl; notes.push(bas.includes('report projet') ? 'Trello : étiquette « report projet »' : 'Trello : carte dans la liste « Reports projets »');
       }
+      // (07/12/2026) Étiquette « Pas de date de tournage » : facture en stand-by le temps de trouver une date.
+      // Prime sur « report projet » ; retirée → la facture reprend son état réel (report projet, échéances…).
+      if (statut !== 'solde' && bas.some((x) => /pas de date (de )?tournage/.test(x))) { pdt = true; lien = carte.shortUrl; }
       // (03/11/2026, Lina) report confirmé par nous en commentaire, même sans étiquette (F7170).
       const comReport = (tousComms.get(carte.id) || []).find((c) => /je vous confirme le report|report (du projet|de la diffusion)[^.\n]{0,40}(confirm|valid|act[ée])|(projet|diffusion) report[ée]e? (au|à|en|sur)\b/i.test(c.texte || ''));
       if (statut !== 'solde' && statut !== 'report_projet' && comReport) { statut = 'report_projet'; lien = carte.shortUrl; notes.push(`Trello le ${dateFR(comReport.date)} : report confirmé en commentaire → Report projet`); }
@@ -1044,7 +1048,24 @@ function construireRapportComplet(db) {
           } }
         if (vs.length) rapport.virementsEch.push({ id: f.id, v: vs.sort((a, b) => (a.date < b.date ? -1 : 1)) }); } }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
-      if (statut || resteReel != null) rapport.decisionsTrello.push({ id: f.id, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
+      // (07/12/2026) Suivi de l'étiquette « Pas de date de tournage » dans la base du dashboard : on retient
+      // quand elle est retirée, pour qu'un statut « Pas de date de tournage » choisi à la main avant ce
+      // retrait soit levé lui aussi (la facture reprend alors report projet / échéances).
+      let finPdt = null;
+      try {
+        const r0 = db.prepare('SELECT vu_le, retire_le FROM finance_pas_de_date WHERE invoice_id=?').get(f.id);
+        if (pdt) {
+          if (!r0 || r0.retire_le) db.prepare(`INSERT INTO finance_pas_de_date (invoice_id, vu_le, retire_le) VALUES (?, datetime('now'), NULL)
+            ON CONFLICT(invoice_id) DO UPDATE SET vu_le=excluded.vu_le, retire_le=NULL`).run(f.id);
+        } else if (r0) {
+          if (!r0.retire_le) { db.prepare("UPDATE finance_pas_de_date SET retire_le=datetime('now') WHERE invoice_id=?").run(f.id); finPdt = new Date().toISOString(); }
+          else finPdt = String(r0.retire_le).replace(' ', 'T') + 'Z';
+        }
+      } catch (e) { /* table absente : sans suivi */ }
+      const reportCarte = statut === 'report_projet';
+      if (pdt && statut !== 'solde' && statut !== 'litige') { statut = 'pas_de_date_tournage'; notes.push('Trello : étiquette « Pas de date de tournage »'); }
+      if (finPdt) notes.push(`Trello : étiquette « Pas de date de tournage » retirée le ${dateFR(finPdt)}`);
+      if (statut || resteReel != null || finPdt) rapport.decisionsTrello.push({ id: f.id, finPasDeDate: finPdt, statutCarte: reportCarte ? 'report_projet' : null, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
   }
 
   rapport.resume = {

@@ -413,7 +413,9 @@ function setupReports(db) {
       let reste = Number(f.remainingAmountTtc != null ? f.remainingAmountTtc : (f.remainingAmount || 0));
       const d = decisionsMail.get(String(f.id));
       if (d) {
-        if (!f.statutManuelLe && (d.statut === 'solde' || d.statut === 'report_projet' || d.statut === 'litige')) statut = d.statut;
+        if (!f.statutManuelLe && (d.statut === 'solde' || d.statut === 'report_projet' || d.statut === 'litige' || d.statut === 'pas_de_date_tournage')) statut = d.statut;
+        // (07/12/2026) étiquette « Pas de date de tournage » retirée : la facture reprend son état réel
+        if (d.finPasDeDate && statut === 'pas_de_date_tournage' && (!f.statutManuelLe || String(f.statutManuelLe) < String(d.finPasDeDate))) statut = d.statutCarte === 'report_projet' ? 'report_projet' : null;
         if (d.resteReel != null) reste = Number(d.resteReel);
       }
       if (statut === 'solde' || !(reste > 0.5)) continue;
