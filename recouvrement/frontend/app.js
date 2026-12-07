@@ -1693,6 +1693,24 @@ document.getElementById('modal-body').innerHTML=`
 <div class="form-label">Client</div>
 <div style="font-size:13px">${inv.customerName||'—'}</div>
 <div style="font-size:12px;color:var(--text-muted);margin-top:2px">${inv.contactName?`${inv.contactName} · `:''}${inv.contactEmail||inv.customerEmail||''}${(inv.contactPhone||inv.customerPhone)?` · ${inv.contactPhone||inv.customerPhone}`:''}</div>
+</div>
+</div>
+<!-- (07/12/2026) Échéances juste sous le nom et les coordonnées du client : on voit tout de suite où en est la facture -->
+<div class="finance-detail-section">
+<div class="form-label">Échéances de paiement</div>
+<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>
+<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
+<div style="display:flex;gap:8px;margin:6px 0 8px;flex-wrap:wrap">
+<input class="form-input" id="finance-installment-label" placeholder="Libellé (optionnel)…" style="max-width:150px">
+<input class="form-input" id="finance-installment-date" type="date">
+<input class="form-input" id="finance-installment-amount" type="number" step="0.01" placeholder="Montant €" style="max-width:110px">
+${newInstallmentStatusPillHtml}
+<button class="btn-primary" style="white-space:nowrap" onclick="submitFinanceInstallment('${id}')">+ Ajouter</button>
+</div>
+</details>
+</div>
+<div class="finance-detail-section">
+<div class="form-group" style="margin-bottom:8px">
 ${financeClientSnapshotHtml(inv)}
 ${financeFacturesProjetHtml(inv)}
 </div>
@@ -1708,20 +1726,6 @@ ${financeFacturesProjetHtml(inv)}
 <select class="form-select" style="max-width:200px;color:${FINANCE_STATUS_COLOR[inv.internalStatus]||'inherit'}" onchange="patchFinanceInvoice('${id}',{internalStatus:this.value})">${statutOptionsHtml}</select>
 ${inv.customerId?`<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer" title="Toutes les factures de ce client remontent dans le filtre « Alexis »"><input type="checkbox" ${financeApporteur(inv)==='alexis'?'checked':''} onchange="financeDefinirApporteur('${id}','${String(inv.customerId).replace(/'/g,'')}',this.checked?'Alexis':'')"> Client d'Alexis</label>`:''}
 </div>
-</div>
-<!-- (07/12/2026) Échéances juste sous le bloc client : on voit tout de suite où en est la facture -->
-<div class="finance-detail-section">
-<div class="form-label">Échéances de paiement</div>
-<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>
-<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
-<div style="display:flex;gap:8px;margin:6px 0 8px;flex-wrap:wrap">
-<input class="form-input" id="finance-installment-label" placeholder="Libellé (optionnel)…" style="max-width:150px">
-<input class="form-input" id="finance-installment-date" type="date">
-<input class="form-input" id="finance-installment-amount" type="number" step="0.01" placeholder="Montant €" style="max-width:110px">
-${newInstallmentStatusPillHtml}
-<button class="btn-primary" style="white-space:nowrap" onclick="submitFinanceInstallment('${id}')">+ Ajouter</button>
-</div>
-</details>
 </div>
 ${financeAvoirsHtml(inv)}
 ${financeAVerifierHtml(inv)}
