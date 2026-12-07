@@ -969,7 +969,8 @@ if(key==='late')return financeEnRetardARelancer(inv);
 if(key==='upcoming'){ const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m==='a_venir'; } if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))); // (07/12/2026) « Pas de date de tournage » = en pause : plus dans À venir
 if(key==='a_relancer_onglet')return financeEstARelancer(inv); // (05/11/2026)
 if(key==='relancee')return financeEstRelancee(inv); // (05/11/2026)
-if(key==='soldees')return inv.internalStatus==='solde'||inv.status==='paid'; // (04/11/2026)
+if(key==='soldees')return !financeCarteAnnulations(inv)&&(inv.internalStatus==='solde'||inv.status==='paid'||(inv.status==='partially_cancelled'&&financeResteDuInv(inv)<=1)); // (04/11/2026 ; 07/12/2026 : avoir partiel qui clôture un dossier payé = soldée, liste ANNULATIONS = annulée)
+if(key==='cancelled')return financeEstAnnulee(inv); // (07/12/2026) liste Trello ANNULATIONS + annulées Pennylane
 if(key==='partially_paid'&&financeEstPartielle(inv))return true;
 const statuses=PENNYLANE_TAB_STATUSES[key];
 if(!statuses||!statuses.includes(inv.status))return false;
@@ -994,8 +995,10 @@ function financeSituationDe(inv){
 }
 function financeEnPause(inv){ return FINANCE_PAUSES.includes(financeSituationDe(inv)); }
 function financeEtapeDe(inv){
+  if(inv.status==='cancelled')return 'annule'; // (07/12/2026) annulée par avoir, même si Trello la dit « soldée »
+  if(financeCarteAnnulations(inv)&&financeResteDuInv(inv)<=1)return 'annule'; // projet annulé, rien à encaisser
   if(inv.internalStatus==='solde'||inv.status==='paid')return 'solde';
-  if(inv.status==='cancelled'||inv.status==='partially_cancelled')return 'annule';
+  if(inv.status==='partially_cancelled')return financeResteDuInv(inv)<=1?'solde':'annule';
   if(inv.status==='credit_note')return 'avoir';
   if(financeEnPause(inv))return null;
   if(financeEstRelancee(inv))return 'relance';
@@ -1188,7 +1191,7 @@ wrap.innerHTML=`<table>
 <td><button type="button" class="finance-invoice-link" onclick="openFinanceInvoiceDetail('${inv.id}')">${inv.invoiceNumber||inv.id}</button>${financeLienTrelloHtml(inv)}${financeEmissionDateHtml(inv)}${financeEtiquettesInfoHtml(inv)}</td>
 <td>${inv.customerName||'—'}${financeBadgesGroupeHtml(inv)}</td>
 <td>${financeContactHtml(inv)}</td>
-<td>${financeEtapeSelectHtml(inv)}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
+<td>${financeEtapeSelectHtml(inv)}${(()=>{ const m=financeAnnulationMotif(inv); return m?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">${financeEscHtml(m.court)}${m.aVerifier?`<span style=\"display:inline-block;margin-left:4px;padding:1px 6px;border-radius:999px;font-size:10px;font-weight:700;color:#c2410c;background:rgba(249,115,22,0.12)\">à vérifier : pas d'avoir</span>`:''}</div>`:''; })()}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
 <td>${financeSituationSelectHtml(inv)}${financePromesseHtml(inv)}</td>
 <td>${financeEcheancesResumeHtml(inv)}</td>
 <td>${financeRetardBarHtml(inv)}</td>
@@ -1263,7 +1266,7 @@ return `<button type="button" class="finance-installment-dot" style="background:
 }
 // (03/11/2026, Lina) Échéancier lu dans Pennylane (mention de la facture), complété par Trello (« 1/2 payé »…) :
 // affiché dans les colonnes Éch. 1 à 4 quand aucune échéance n'a été saisie à la main (ex. F7479).
-const FINANCE_ACOMPTE_ETAT={soldee:['Réglé','#16a34a'],partielle:['Partiellement réglé','#d97706'],en_retard:['En retard','#dc2626'],a_venir:['À venir','#64748b'],inconnu:['État inconnu','#64748b']};
+const FINANCE_ACOMPTE_ETAT={annulee:['Annulée (avoir)','#9ca3af'],soldee:['Réglé','#16a34a'],partielle:['Partiellement réglé','#d97706'],en_retard:['En retard','#dc2626'],a_venir:['À venir','#64748b'],inconnu:['État inconnu','#64748b']};
 // ── Relances (05/11/2026, Lina) ──
 // Commentaires Trello de Fatima Louzi par facture (renvoyés par /finance/a-verifier).
 // Une relance de moins de 7 jours (commentaire de Fatima ou relance saisie au dashboard)
@@ -1585,7 +1588,44 @@ function financeNotesPilulesHtml(txt){
   }
   return out.join('');
 }
-function financeAcomptesAuto(inv){ return (!(inv.installments||[]).length&&inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]; }
+function financeAcomptesAuto(inv){ const ac=(!(inv.installments||[]).length&&inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]; return inv.status==='cancelled'?ac.map((a)=>({...a,etat:'annulee',regle:0,resteAPayer:0})):ac; }
+// (07/12/2026) Pourquoi une facture est annulée, d'après Trello : refaite (une autre facture de la même carte,
+// émise ensuite, la remplace), projet annulé (étiquette « annulation »), sinon simple avoir.
+// (07/12/2026) Facture refaite : sur la NOUVELLE facture, rappel de la ou des factures annulées qu'elle remplace.
+function financeRemplaceHtml(inv){
+  if(!inv||['cancelled','draft','credit_note'].includes(inv.status))return '';
+  const u=financeLiensTrello.get(String(inv.id)); if(!u)return '';
+  const anc=financeInvoicesCache.filter((i)=>String(i.id)!==String(inv.id)&&i.status==='cancelled'&&financeLiensTrello.get(String(i.id))===u&&String(i.dateEmission||'')<=String(inv.dateEmission||''));
+  if(!anc.length)return '';
+  return `<div style="font-size:12px;color:var(--text-dim);margin:2px 0 8px">Remplace ${anc.map((i)=>`<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber)}</a>`).join(', ')} (annulée${anc.length>1?'s':''} par avoir)</div>`;
+}
+// (07/12/2026) « Annulées » = décision de l'équipe : carte dans la liste Trello « ANNULATIONS », plus les factures
+// annulées par avoir dans Pennylane (dont les factures refaites) et les avoirs partiels qui laissent un reste dû.
+// Un avoir partiel qui clôture un dossier payé (Once Upon) va dans « Soldées ».
+function financeCarteAnnulations(inv){ return /^\s*annulations?\s*$/i.test(String(financeListesTrello.get(String(inv&&inv.id))||''))||financeClotureDossier(inv); }
+// (07/12/2026) Étiquette Trello « clôture dossier » (dossier fermé par avoir après recouvrement, souvent dans
+// RECOUVREMENT ou STAND BY TRESORERIE) : rangée dans « Annulées » comme la liste ANNULATIONS.
+function financeClotureDossier(inv){ return (financeEtiquettes.get(String(inv&&inv.id))||[]).some((e)=>/cl[oô]ture\s+dossier/i.test(e.n||'')); }
+function financeResteDuInv(inv){ return Number(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0))||0; }
+function financeEstAnnulee(inv){ if(!inv||inv.status==='credit_note'||inv.status==='draft')return false; if(financeCarteAnnulations(inv))return true; if(inv.status==='cancelled')return true; return inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1; }
+function financeAnnulationMotif(inv){
+  if(!inv)return null;
+  if(financeCarteAnnulations(inv)){ const r=financeResteDuInv(inv); const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul|cl[oô]ture|rembours|doublon/i.test(n));
+    const avoir=['cancelled','partially_cancelled'].includes(inv.status); const payee=!avoir&&(inv.status==='paid'||r<=1);
+    // (07/12/2026) Carte dans ANNULATIONS mais facture encore due sans avoir : incohérence à corriger dans Trello / Pennylane.
+    const aVerifier=r>1&&!avoir&&inv.internalStatus!=='douteux'&&!(financeEtiquettes.get(String(inv.id))||[]).some((e)=>/douteux/i.test(e.n||'')); // douteux : écriture comptable, pas d'avoir
+    let court=`Projet annulé${et?' ('+et+')':''}${r>1?' · reste dû '+fmtCA(r):(payee?' · payée':'')}`;
+    if(financeClotureDossier(inv)){ court=inv.status==='cancelled'?'Dossier clôturé · recouvrement abandonné':(inv.status==='partially_cancelled'&&r<=1?'Dossier clôturé · payé en partie, solde passé en avoir':(r>1?`Dossier clôturé · reste ${fmtCA(r)} sans avoir`:'Dossier clôturé')); }
+    return {type:'projet',aVerifier,court,long:`${financeClotureDossier(inv)?`${financeEscHtml(court)} (étiquette Trello « clôture dossier »)`:`Projet annulé (liste Trello « ANNULATIONS »${et?`, étiquette « ${financeEscHtml(et)} »`:''})`}${r>1?` : il reste ${fmtCA(r)} à encaisser, la facture reste suivie dans « À recouvrer ».`:(payee?' : facture payée.':' : rien à encaisser.')}${aVerifier?' <strong style="color:#c2410c">À vérifier : aucun avoir dans Pennylane.</strong> Faire l\'avoir, ou remettre la carte dans la bonne liste si le projet n\'est pas annulé.':''}`}; }
+  if(inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1)return {type:'partiel',court:`Avoir partiel · reste dû ${fmtCA(financeResteDuInv(inv))}`,long:`Avoir partiel : il reste ${fmtCA(financeResteDuInv(inv))} à encaisser.`};
+  if(inv.status!=='cancelled')return null;
+  const u=financeLiensTrello.get(String(inv.id));
+  const remp=u?financeInvoicesCache.filter((i)=>String(i.id)!==String(inv.id)&&financeLiensTrello.get(String(i.id))===u&&!['cancelled','draft','credit_note'].includes(i.status)&&Number(i.amountTtc)>0&&String(i.dateEmission||'')>=String(inv.dateEmission||'')).sort((a,b)=>String(a.dateEmission||'').localeCompare(String(b.dateEmission||''))):[];
+  if(remp.length)return {type:'refaite',court:`Refaite → ${remp.map((i)=>i.invoiceNumber).join(', ')}`,long:`Annulée par un avoir et refaite : remplacée par ${remp.map((i)=>`<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber)}</a>`).join(', ')}. Les échéances à suivre sont sur la nouvelle facture.`};
+  const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul/i.test(n));
+  if(et)return {type:'projet',court:'Projet annulé',long:`Projet annulé (étiquette Trello « ${financeEscHtml(et)} ») : avoir fait, rien à encaisser.`};
+  return {type:'avoir',court:'Annulée par avoir',long:'Annulée par un avoir : rien à encaisser.'};
+}
 function financeAcompteDotHtml(inv,a,avecDate){
 const e=FINANCE_ACOMPTE_ETAT[a.etat]||FINANCE_ACOMPTE_ETAT.inconnu;
 const title=`${e[0]}${a.trello?' (d’après Trello)':''} — ${a.date?formatDateFR(a.date):'date ?'} · ${a.montant!=null?fmtCA(a.montant):'montant ?'}${a.regle?' · réglé '+fmtCA(a.regle):''}`.replace(/"/g,'&quot;');
@@ -1678,7 +1718,7 @@ function financeEcheancesResumeHtml(inv){
     for(const it of (inv.installments||[])) pts.push({col:it.statusColor||'#64748b',ok:/r[ée]gl|sold/i.test(it.statusLabel||''),date:it.dueDate,tit:`${it.statusLabel||'—'} — ${it.dueDate?formatDateFR(it.dueDate):'date ?'} · ${fmtCA(it.amount||0)}`});
   }
   const nOk=pts.filter((p)=>p.ok).length; const proch=pts.find((p)=>!p.ok&&p.date);
-  const txt=`${nOk}/${pts.length} réglée${nOk>1?'s':''}`; void proch;
+  const txt=inv.status==='cancelled'?'Annulée (avoir)':`${nOk}/${pts.length} réglée${nOk>1?'s':''}`; void proch;
   const tit=pts.map((p,i)=>`Éch. ${i+1} : ${p.tit}`).join('\n').replace(/"/g,'&quot;');
   return `<div class="fin-ech" title="${tit}" onclick="event.stopPropagation();openFinanceInvoiceDetail('${inv.id}')"><span class="fin-ech-dots">${pts.map((p)=>`<i style="background:${p.col}"></i>`).join('')}</span><span class="fin-ech-txt">${txt}</span></div>`;
 }
@@ -1896,6 +1936,8 @@ document.getElementById('modal-body').innerHTML=`
 <!-- (07/12/2026) Échéances juste sous le nom et les coordonnées du client : on voit tout de suite où en est la facture -->
 <div class="finance-detail-section">
 <div class="form-label">Échéances de paiement</div>
+${(()=>{ const m=financeAnnulationMotif(inv); return m?`<div style="border:1px solid var(--border);border-left:3px solid #9ca3af;border-radius:10px;padding:10px 12px;margin:6px 0 10px;background:var(--surface2);font-size:13px">${m.long}</div>`:''; })()}
+${financeRemplaceHtml(inv)}
 ${financePaiementPartielFicheHtml(inv)}
 ${financePaiementPartiel(inv)?`<details><summary style="cursor:pointer;font-size:12px;color:var(--text-dim)">Échéances Pennylane (détail modifiable)</summary><div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div></details>`:`<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>`}
 <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
