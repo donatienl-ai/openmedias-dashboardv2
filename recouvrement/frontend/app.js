@@ -1525,8 +1525,18 @@ function financeAppliquerPaiementsEcheances(){
       a.payeLe=p.date; change=true;
       if(a.etat!=='soldee'){ a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.reglePar='trello-commentaire'; } }
     // (07/12/2026) « virement reçu » : solde l'échéance en cours (la première pas encore réglée), pas la facture.
-    for(const v of vs){ const a=nv.find((x)=>x.type!=='reste'&&x.etat!=='soldee'); if(!a)break;
-      a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.payeLe=v.date; a.reglePar='trello-virement'; change=true; }
+    // (07/12/2026, F1111 Richard Avocat) « virement reçu » : les montants écrits dans Trello sont comparés à ce que
+    // Pennylane a déjà enregistré. Seul l'excédent (paiements pas encore rapprochés) est réparti sur les échéances,
+    // dans l'ordre, en soldant ou en réglant partiellement. Un virement sans montant solde l'échéance en cours.
+    { const avecMontant=vs.filter((v)=>v.montant!=null), sansMontant=vs.filter((v)=>v.montant==null);
+      const dejaPl=nv.filter((x)=>x.type!=='reste').reduce((t,x)=>t+(Number(x.regle)||0),0);
+      let exces=Math.round((avecMontant.reduce((t,v)=>t+v.montant,0)-dejaPl)*100)/100;
+      const dernier=avecMontant.length?avecMontant[avecMontant.length-1].date:null;
+      for(const a of nv){ if(exces<=0.5)break; if(a.type==='reste'||a.etat==='soldee')continue;
+        const du=Number(a.resteAPayer!=null?a.resteAPayer:a.montant)||0; const pris=Math.min(du,exces); exces=Math.round((exces-pris)*100)/100;
+        a.regle=(Number(a.regle)||0)+pris; a.resteAPayer=Math.round((du-pris)*100)/100; a.etat=a.resteAPayer<=0.01?'soldee':'partielle'; if(a.etat==='soldee')a.payeLe=dernier; a.reglePar='trello-virement'; change=true; }
+      for(const v of sansMontant){ const a=nv.find((x)=>x.type!=='reste'&&x.etat!=='soldee'); if(!a)break;
+        a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.payeLe=v.date; a.reglePar='trello-virement'; change=true; } }
     if(!change)continue;
     if(inv._acomptesPennylane===undefined)inv._acomptesPennylane=inv.echeancesPennylane||null;
     inv.echeancesPennylane=Object.assign({},inv.echeancesPennylane,{acomptes:nv});

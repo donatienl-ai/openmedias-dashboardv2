@@ -1044,7 +1044,11 @@ function construireRapportComplet(db) {
             if (!c.date || c.date.slice(0, 10) < String(f.date_emission || '') || /^\[Pi[èe]ce jointe/.test(c.texte || '') || !estVirementRecu(c.texte, null) || couvreLeReste(c.texte)) continue;
             const n = numerosDans(c.texte); if (n.size ? !n.has(num) : !unique) continue;
             const j = new Date(c.date).getTime(); if (ps.some((p) => Math.abs(new Date(p.date + 'T12:00:00Z').getTime() - j) <= 7 * 86400000)) continue;
-            vs.push({ date: c.date.slice(0, 10), texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
+            // (07/12/2026, F1111 Richard Avocat) montant écrit dans le commentaire : un virement plus petit que
+            // l'échéance est un paiement partiel, il ne la solde pas (le reste dû vient de Pennylane).
+            const mm = String(c.texte).replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i);
+            const montant = mm ? Number(mm[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')) : null;
+            vs.push({ date: c.date.slice(0, 10), montant: montant > 0 ? montant : null, texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
           } }
         if (vs.length) rapport.virementsEch.push({ id: f.id, v: vs.sort((a, b) => (a.date < b.date ? -1 : 1)) }); } }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
