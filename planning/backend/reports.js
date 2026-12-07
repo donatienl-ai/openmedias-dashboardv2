@@ -436,11 +436,11 @@ function setupReports(db) {
         continue;
       }
       ligne.daysLate = jours;
-      // Relancée il y a moins de 7 jours (Trello ou relance saisie), ou promesse
-      // en cours : « Relancé » ; sans paiement, elle revient après 7 jours.
+      // (07/12/2026) Relancée depuis le début de la quinzaine (Trello ou relance saisie), ou promesse
+      // en cours : « Relancé » ; sans paiement, elle revient au début de la quinzaine suivante.
       const derniere = [relancesEquipe.get(String(f.id)), f.lastRelanceAt].filter(Boolean).map(String).sort().pop();
       ligne.derniere = derniere || null; ligne.promesse = promessesEnCours.has(String(f.id)) || statut === 'promesse_paiement';
-      if (promessesEnCours.has(String(f.id)) || (derniere && Date.now() - new Date(derniere).getTime() < 7 * 86400000)) { relancees.push(ligne); continue; }
+      if (promessesEnCours.has(String(f.id)) || (derniere && new Date(derniere).getTime() >= lundi.getTime())) { relancees.push(ligne); continue; }
       aRelancer.push(ligne);
     }
     aRelancer.sort((a, b) => b.daysLate - a.daysLate);

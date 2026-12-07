@@ -553,7 +553,7 @@ const infoTrello=financeFatimaHtml(invC)+(noteTrello?'<div class="finance-detail
 // (25/11/2026) Bloc « À vérifier » retiré (jugé inutile par la compta) : seul le paiement
 // partiel lu dans Trello reste affiché, avec les autres informations Trello.
 const partielHtml=partiel?'<div class="finance-detail-section" style="border-left:3px solid #94a3b8;padding-left:10px"><div class="form-label">Paiement partiel</div><div style="font-size:12px;margin:2px 0">'+financeEscHtml(items[0].raison)+'</div></div>':'';
-return infoTrello+partielHtml+financeGclFicheHtml(invC);
+return infoTrello+(financePaiementPartiel(invC)?'':partielHtml)+financeGclFicheHtml(invC); // (07/12/2026) déjà en tête du bloc Échéances
 }
 async function refreshFinanceInvoices(){
 const [kpis,invoices]=await Promise.all([
@@ -966,7 +966,7 @@ if(key==='report_projet')return inv.internalStatus==='report_projet';
 // l'échéancier Pennylane corrigé par Trello (parts payées, acomptes) ; les reports projet ont leur onglet.
 if(key==='late')return financeEnRetardARelancer(inv);
 // (25/11/2026) À venir : pas en retard ET aucune échéance dans la quinzaine de travail ; + « Pas de date de tournage ».
-if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))); // (07/12/2026) « Pas de date de tournage » = en pause : plus dans À venir
+if(key==='upcoming'){ const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m==='a_venir'; } if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))); // (07/12/2026) « Pas de date de tournage » = en pause : plus dans À venir
 if(key==='a_relancer_onglet')return financeEstARelancer(inv); // (05/11/2026)
 if(key==='relancee')return financeEstRelancee(inv); // (05/11/2026)
 if(key==='soldees')return inv.internalStatus==='solde'||inv.status==='paid'; // (04/11/2026)
@@ -1062,23 +1062,23 @@ return `<button type="button" class="finance-tab ${active?'active':''}"${style} 
 };
 const et=(k,l,t)=>bouton(etapeCle===k,k==='tout'?'all':k,`setFinanceFilter('${k}')`,l,nEt(k),t);
 const sit=(x,l,colKey,t)=>bouton(financeSituation===x,colKey,`setFinanceSituation('${x}')`,l,nSit(x),t);
-const titreRangee=(t,sous)=>`<div style="width:118px;flex-shrink:0;padding-left:6px"><div style="font-size:9px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:var(--text-dim)">${t}</div><div style="font-size:10px;color:var(--text-muted)">${sous}</div></div>`;
-const rangee='display:flex;align-items:center;gap:4px;flex-wrap:wrap;width:100%';
+const titreRangee=(t,sous)=>`<div style="width:118px;flex-shrink:0;padding-left:6px;padding-top:6px"><div style="font-size:9px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:var(--text-dim)">${t}</div><div style="font-size:10px;color:var(--text-muted)">${sous}</div></div>`;
+const rangee='display:flex;align-items:flex-start;gap:4px;width:100%'; const boutons='display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex:1 1 0;min-width:0'; // (07/12/2026) 2e ligne alignée sous les boutons
 wrap.innerHTML=`
-<div style="${rangee}">${titreRangee('Étape','automatique')}
+<div style="${rangee}">${titreRangee('Étape','automatique')}<div style="${boutons}">
 ${et('tout','Tout','Toutes les factures, soldées, annulées et avoirs compris')}
 ${et('all','À recouvrer','Factures avec un reste dû (hors litige et douteux, comptés à part)')}
 ${et('upcoming','À venir','Prochaine échéance après la quinzaine de travail (et promesses datées après la quinzaine)')}
-${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas relancées depuis 7 jours. Hors factures en pause.`)}
-${et('relancee','Relancé','Relancées il y a moins de 7 jours (hors factures en pause)')}
+${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas encore relancées dans cette quinzaine. Hors factures en pause.`)}
+${et('relancee','Relancé','Relancées depuis le début de la quinzaine (hors factures en pause)')}
 ${et('late','En retard','Échéance dépassée, hors factures en pause')}
 ${et('partially_paid','Partiellement réglées')}
 ${et('soldees','Soldées')}
 ${et('cancelled','Annulées')}
 ${et('credit_note','Avoirs')}
-</div>
+</div></div>
 <div style="height:1px;background:var(--border-soft);width:100%;margin:2px 0"></div>
-<div style="${rangee}">${titreRangee('Situation','Trello ou choix manuel')}
+<div style="${rangee}">${titreRangee('Situation','Trello ou choix manuel')}<div style="${boutons}">
 ${sit('toutes','Toutes','all')}
 ${sit('aucune','Aucune','all','Factures sans situation particulière')}
 ${sit('promesse','Promesse de paiement','promesse','Promesse de paiement ou avis de virement reçu dans Trello, tant qu\'elle est d\'actualité. Ne met pas la facture en pause.')}
@@ -1090,7 +1090,7 @@ ${sit('douteux','Douteux','douteux_manuel','En pause, hors encours total')}
 ${bouton(financeGrpGcl,'gcl','setFinanceFilter(\'gcl\')','GCL',nGrp(true,financeGrpAlexis),'Prélèvement GoCardless (étiquette GCL) ou échéancier Rubypayeur. Se cumule avec le reste.',financeGrpGcl)}
 ${bouton(financeGrpAlexis,'alexis','setFinanceFilter(\'alexis\')','Alexis',nGrp(financeGrpGcl,true),'Clients apportés par Alexis. Se cumule avec le reste.',financeGrpAlexis)}
 ${(etapeCle!=='all'||financeSituation!=='toutes'||financeGrpGcl||financeGrpAlexis)?`<button type="button" class="finance-tab" style="opacity:.7;margin-left:auto" onclick="financeReinitFiltres()" title="Revenir à « À recouvrer », toutes situations">Réinitialiser</button>`:''}
-</div>
+</div></div>
 `;
 { const inp=document.getElementById('finance-search'); if(inp&&!document.getElementById('finance-search-suggestions')){ const dl=document.createElement('datalist'); dl.id='finance-search-suggestions'; dl.innerHTML=['soldée','annulée','douteux','litige','report projet','pas de date de tournage','gcl','alexis','partiel','avoir','à venir','en retard','1/2 payé','1/4 payé','upsell à régler'].map((m)=>`<option value="${m}">`).join(''); document.body.appendChild(dl); inp.setAttribute('list',dl.id); inp.type='search'; } }
 }
@@ -1188,7 +1188,7 @@ wrap.innerHTML=`<table>
 <td><button type="button" class="finance-invoice-link" onclick="openFinanceInvoiceDetail('${inv.id}')">${inv.invoiceNumber||inv.id}</button>${financeLienTrelloHtml(inv)}${financeEmissionDateHtml(inv)}${financeEtiquettesInfoHtml(inv)}</td>
 <td>${inv.customerName||'—'}${financeBadgesGroupeHtml(inv)}</td>
 <td>${financeContactHtml(inv)}</td>
-<td>${financeEtapeBadgeHtml(inv)}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
+<td>${financeEtapeSelectHtml(inv)}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
 <td>${financeSituationSelectHtml(inv)}${financePromesseHtml(inv)}</td>
 <td>${financeEcheancesResumeHtml(inv)}</td>
 <td>${financeRetardBarHtml(inv)}</td>
@@ -1203,16 +1203,27 @@ wrap.innerHTML=`<table>
 // l'élément cliqué plutôt qu'un stopPropagation sur chacun d'eux.
 // (07/12/2026) Colonnes Étape (automatique) et Situation (menu : même enregistrement du statut qu'avant).
 const FINANCE_ETAPE_AFF={a_venir:['À venir','#475569','#F1F5F9'],a_relancer:['À relancer','#b45309','var(--gold-dim)'],relance:['Relancé','var(--accent)','var(--accent-dim)'],solde:['Soldée','#15803d','var(--green-dim)'],annule:['Annulée','var(--text-dim)','var(--surface2)'],avoir:['Avoir','var(--text-dim)','var(--surface2)']};
+function financeEtapeSelectHtml(inv,large){
+  const e=financeEtapeDe(inv); const w=large?'max-width:200px':'min-width:110px';
+  if(!e)return `<select class="form-select${large?'':' finance-inline-select'}" disabled style="${w};font-style:italic" title="Facture en pause : remettez la Situation sur « Aucune » pour changer l'étape"><option>En pause</option></select>`;
+  if(e==='annule'||e==='avoir')return `<select class="form-select${large?'':' finance-inline-select'}" disabled style="${w}" title="Vient de Pennylane"><option>${FINANCE_ETAPE_AFF[e][0]}</option></select>`;
+  const val={a_venir:'a_venir',a_relancer:'a_relancer',relance:'en_cours',solde:'solde'}[e];
+  const opts=[['a_venir','À venir'],['a_relancer','À relancer'],['en_cours','Relancé'],['solde','Soldée']];
+  const a=FINANCE_ETAPE_AFF[e];
+  return `<select class="form-select${large?'':' finance-inline-select'}" style="${w};color:${a[1]};font-weight:700" title="Calculée automatiquement ; un choix à la main tient jusqu'à la prochaine relance notée dans Trello" onchange="patchFinanceInvoice('${inv.id}',{internalStatus:this.value})">${opts.map(([v,l])=>`<option value="${v}" ${v===val?'selected':''}>${l}</option>`).join('')}</select>`;
+}
 function financeEtapeBadgeHtml(inv){
   const e=financeEtapeDe(inv);
   if(!e)return `<span style="font-size:12px;color:var(--text-muted);font-style:italic" title="Situation en pause : hors À relancer, À venir et retard">En pause</span>`;
   const a=FINANCE_ETAPE_AFF[e]; return `<span style="display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;color:${a[1]};background:${a[2]};white-space:nowrap">${a[0]}</span>`;
 }
-function financeSituationSelectHtml(inv){
-  const x=financeSituationDe(inv);
-  const val={promesse:'promesse_paiement',report:'report_projet',pdt:'pas_de_date_tournage',litige:'litige',douteux:'douteux'}[x]||(inv.internalStatus==='solde'?'solde':'a_relancer');
-  const opts=[['a_relancer','Aucune'],['promesse_paiement','Promesse de paiement'],['report_projet','Report projet'],['pas_de_date_tournage','Pas de date de tournage'],['litige','Litige'],['douteux','Douteux'],['solde','Soldée']];
-  return `<select class="form-select finance-inline-select" style="color:${val==='a_relancer'?'var(--text-dim)':(FINANCE_STATUS_COLOR[val]||'inherit')};min-width:120px" title="« Aucune » : la facture suit son étape automatiquement" onchange="patchFinanceInvoice('${inv.id}',{internalStatus:this.value})">${opts.map(([v,l])=>`<option value="${v}" ${v===val?'selected':''}>${l}</option>`).join('')}</select>`;
+function financeSituationSelectHtml(inv,large){
+  const x=financeSituationDe(inv); const e=financeEtapeDe(inv); const w=large?'max-width:220px':'min-width:120px';
+  if(e==='solde'||e==='annule'||e==='avoir')return `<select class="form-select${large?'':' finance-inline-select'}" disabled style="${w};color:var(--text-muted)" title="Facture soldée, annulée ou avoir"><option>—</option></select>`;
+  const val={promesse:'promesse_paiement',report:'report_projet',pdt:'pas_de_date_tournage',litige:'litige',douteux:'douteux'}[x]||'aucune';
+  const opts=[['aucune','Aucune'],['promesse_paiement','Promesse de paiement'],['report_projet','Report projet'],['pas_de_date_tournage','Pas de date de tournage'],['litige','Litige'],['douteux','Douteux']];
+  // « Aucune » : la facture reprend son étape automatique (statut de phase « À relancer », recalculé tout de suite).
+  return `<select class="form-select${large?'':' finance-inline-select'}" style="color:${val==='aucune'?'var(--text-dim)':(FINANCE_STATUS_COLOR[val]||'inherit')};${w}" title="« Aucune » : la facture suit son étape" onchange="patchFinanceInvoice('${inv.id}',this.value==='aucune'?{internalStatus:'a_relancer',statutAuto:true}:{internalStatus:this.value})">${opts.map(([v,l])=>`<option value="${v}" ${v===val?'selected':''}>${l}</option>`).join('')}</select>`;
 }
 function financeBadgesGroupeHtml(inv){
   const b=[]; if(financeEstGcl(inv))b.push(['GCL','#0284c7','rgba(14,165,233,0.12)']); if(financeApporteur(inv)==='alexis')b.push(['Alexis','#0d9488','rgba(20,184,166,0.12)']);
@@ -1268,7 +1279,12 @@ function financeDerniereRelance(inv){
   return best;
 }
 // Relance : 7 jours. Promesse (05/11/2026) : jusqu'au lendemain de la date annoncée, sinon 7 jours.
-function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)return false; const t=new Date(d.date).getTime(); if(isNaN(t))return false; const fin=d.promesse&&d.dp?new Date(String(d.dp)+'T23:59:59').getTime()+86400000:t+FINANCE_DELAI_RELANCE_JOURS*86400000; return Date.now()<fin; }
+// (07/12/2026) Relancée = relance notée depuis le début de la quinzaine en cours (plus de délai de 7 jours) :
+// la facture reste « Relancé » jusqu'à la fin de la quinzaine, puis revient dans « À relancer » si rien n'est payé.
+function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)return false; const t=new Date(d.date).getTime(); if(isNaN(t))return false;
+  if(d.promesse&&d.dp)return Date.now()<new Date(String(d.dp)+'T23:59:59').getTime()+86400000;
+  if(d.promesse)return Date.now()<t+FINANCE_DELAI_RELANCE_JOURS*86400000;
+  return t>=new Date(financeQuinzaine().debut+'T00:00:00').getTime(); }
 // Statuts « de phase » (25/11/2026) : la facture suit la quinzaine et les relances.
 const FINANCE_STATUTS_PHASE=['','a_relancer','a_venir','en_cours','promesse_paiement'];
 function financeEnRetardARelancer(inv){ return financeEstARecouvrer(inv)&&FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&(inv.daysLate||0)>0; }
@@ -1280,11 +1296,21 @@ function financeAEcheanceQuinzaine(inv){ return financeEstARecouvrer(inv)&&FINAN
 function financeDatePromesse(inv){ if(!inv||inv.internalStatus!=='promesse_paiement')return null; { const p=financePromesseActive(inv); if(p&&p.dp)return String(p.dp).slice(0,10); } const d=financeDerniereRelance(inv); return d&&d.promesse&&d.dp?String(d.dp).slice(0,10):null; }
 function financePromesseApresQuinzaine(inv){ const dp=financeDatePromesse(inv); return !!dp&&dp>financeQuinzaine().fin; }
 function financePromesseDansQuinzaine(inv){ const dp=financeDatePromesse(inv); return !!dp&&dp<=financeQuinzaine().fin; }
-function financeDansListeARelancer(inv){ if(financePromesseApresQuinzaine(inv))return false; return financeEnRetardARelancer(inv)||financeAEcheanceQuinzaine(inv)||(financeEstARecouvrer(inv)&&financePromesseDansQuinzaine(inv)); }
-function financeEstARelancer(inv){ return financeDansListeARelancer(inv)&&(!financeRelanceRecente(inv)||financePromesseDansQuinzaine(inv))&&(inv.internalStatus!=='promesse_paiement'||financePromesseDansQuinzaine(inv)); } // (07/12/2026) promesse d'actualité : seulement dans « Promesse », sauf date promise dans la quinzaine (règle compta du 01/12)
+function financeDansListeARelancer(inv){ { const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m!=='a_venir'; } if(financePromesseApresQuinzaine(inv))return false; return financeEnRetardARelancer(inv)||financeAEcheanceQuinzaine(inv)||(financeEstARecouvrer(inv)&&financePromesseDansQuinzaine(inv)); }
+// (07/12/2026) Étape choisie à la main dans le menu « Étape » : elle tient jusqu'à ce qu'une relance plus
+// récente soit notée dans Trello (ou qu'on la change). Seuls les choix faits à partir de cette version
+// comptent, pour ne pas figer les anciens statuts posés à la main avant les deux colonnes.
+const FINANCE_ETAPE_MANUELLE_DEPUIS='2026-12-07T13:30:00Z';
+function financeEtapeManuelle(inv){
+  if(!inv||!inv.statutManuelLe||String(inv.statutManuelLe)<FINANCE_ETAPE_MANUELLE_DEPUIS)return null;
+  const m={a_relancer:'a_relancer',a_venir:'a_venir',en_cours:'relance'}[inv._statutOrigine!==undefined?inv._statutOrigine:inv.internalStatus]; if(!m)return null;
+  const d=financeDerniereRelance(inv); if(d&&String(d.date)>String(inv.statutManuelLe))return null;
+  return m;
+}
+function financeEstARelancer(inv){ { const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m==='a_relancer'; } return financeDansListeARelancer(inv)&&(!financeRelanceRecente(inv)||financePromesseDansQuinzaine(inv))&&(inv.internalStatus!=='promesse_paiement'||financePromesseDansQuinzaine(inv)); } // (07/12/2026) promesse d'actualité : seulement dans « Promesse », sauf date promise dans la quinzaine (règle compta du 01/12)
 // Onglet « Relancé » (05/11/2026, Lina) : toute facture à recouvrer relancée il y a moins de 7 jours,
 // quel que soit son statut (report projet, pas encore échue…).
-function financeEstRelancee(inv){ return financeEstARecouvrer(inv)&&inv.internalStatus!=='report_projet'&&inv.internalStatus!=='pas_de_date_tournage'&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
+function financeEstRelancee(inv){ { const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m==='relance'; } return financeEstARecouvrer(inv)&&inv.internalStatus!=='report_projet'&&inv.internalStatus!=='pas_de_date_tournage'&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
 function financeDerniereRelanceHtml(inv){ const d=financeDerniereRelance(inv); if(!d)return ''; if(d.promesse&&financePromesseActive(inv))return ''; /* (07/12/2026) déjà affichée par financePromesseHtml */ return `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${d.promesse?'Promesse':'Relancé'} le ${formatDateFR(String(d.date).slice(0,10))}${d.promesse&&d.dp?' (paiement annoncé le '+formatDateFR(String(d.dp))+')':''}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.a?' · '+financeEscHtml(d.a):''}</div>`; }
 // Dernier commentaire utile de la carte Trello, avec son auteur (05/11/2026, Lina) — sauf si c'est la relance déjà affichée.
 function financeDernierCommentaireHtml(inv){ const c=financeCommentairesFatima(inv)[0]; if(!c||!c.date)return ''; const d=financeDerniereRelance(inv); if(d&&d.date===c.date)return ''; const t=String(c.texte||''); return `<div title="${financeEscHtml(t)}" style="font-size:11px;color:var(--text-muted);margin-top:2px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Dernier com. ${formatDateFR(String(c.date).slice(0,10)).slice(0,5)} · ${financeEscHtml(c.a||'Trello')} : ${financeEscHtml(t)}</div>`; }
@@ -1304,6 +1330,10 @@ function financeAppliquerRetardAcomptes(){
     if(inv._daysLateOrigine===undefined)inv._daysLateOrigine=inv.daysLate;
     inv.daysLate=inv._daysLateOrigine; inv._retardAcompte=null;
     if(!(Number(inv.remainingAmountTtc)>0.5))continue;
+    // (07/12/2026, F1111) Paiement partiel d'après Trello : le retard part de la 1re échéance prévue que les
+    // paiements reçus ne couvrent pas entièrement (date dépassée = argent manquant = retard).
+    { const sp=financeSituerPartiel(inv); if(sp&&sp.sit.length){ const prem=sp.sit.find((x)=>x.du>0.01);
+        if(prem&&prem.a.date){ const j=Math.floor((auj-new Date(String(prem.a.date).slice(0,10)+'T00:00:00'))/86400000); inv.daysLate=j; inv.retardEcheanceDue=String(prem.a.date).slice(0,10); if(j>0)inv._retardAcompte={rang:prem.a.rang||null,date:prem.a.date}; continue; } } }
     // (01/12/2026, F7542) Échéancier entièrement daté : le retard se calcule sur la 1re
     // échéance non réglée, et plus sur la date d'échéance de la facture dans Pennylane
     // (souvent celle du 1er acompte). Ex. 1er acompte réglé (« 1/2 payé »), 2e acompte au
@@ -1492,15 +1522,25 @@ function financeAppliquerGcl(){
 // référence du reste dû de la facture ; ceci ne sert qu'au suivi des échéances.
 function financeAppliquerPaiementsEcheances(){
   for(const inv of financeInvoicesCache){
-    const ps=financePaiementsEch.get(String(inv.id))||[]; const vs=financeVirementsEch.get(String(inv.id))||[]; if(!ps.length&&!vs.length)continue;
+    const ps=financePaiementsEch.get(String(inv.id))||[]; const vs=financePartielsTrello.has(String(inv.id))?[]:(financeVirementsEch.get(String(inv.id))||[]); // (07/12/2026, F1111) paiement partiel Trello : il fait foi if(!ps.length&&!vs.length)continue;
     const ac=financeAcomptesAuto(inv); if(!ac.length)continue;
     const nv=ac.map((a)=>Object.assign({},a)); let change=false;
     for(const p of ps){ if(p.m!==nv.filter((a)=>a.type!=='reste').length)continue; const a=nv[p.n-1]; if(!a||a.type==='reste')continue; // « 1/4 » ne vaut que si la facture a bien 4 échéances
       a.payeLe=p.date; change=true;
       if(a.etat!=='soldee'){ a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.reglePar='trello-commentaire'; } }
     // (07/12/2026) « virement reçu » : solde l'échéance en cours (la première pas encore réglée), pas la facture.
-    for(const v of vs){ const a=nv.find((x)=>x.type!=='reste'&&x.etat!=='soldee'); if(!a)break;
-      a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.payeLe=v.date; a.reglePar='trello-virement'; change=true; }
+    // (07/12/2026, F1111 Richard Avocat) « virement reçu » : les montants écrits dans Trello sont comparés à ce que
+    // Pennylane a déjà enregistré. Seul l'excédent (paiements pas encore rapprochés) est réparti sur les échéances,
+    // dans l'ordre, en soldant ou en réglant partiellement. Un virement sans montant solde l'échéance en cours.
+    { const avecMontant=vs.filter((v)=>v.montant!=null), sansMontant=vs.filter((v)=>v.montant==null);
+      const dejaPl=nv.filter((x)=>x.type!=='reste').reduce((t,x)=>t+(Number(x.regle)||0),0);
+      let exces=Math.round((avecMontant.reduce((t,v)=>t+v.montant,0)-dejaPl)*100)/100;
+      const dernier=avecMontant.length?avecMontant[avecMontant.length-1].date:null;
+      for(const a of nv){ if(exces<=0.5)break; if(a.type==='reste'||a.etat==='soldee')continue;
+        const du=Number(a.resteAPayer!=null?a.resteAPayer:a.montant)||0; const pris=Math.min(du,exces); exces=Math.round((exces-pris)*100)/100;
+        a.regle=(Number(a.regle)||0)+pris; a.resteAPayer=Math.round((du-pris)*100)/100; a.etat=a.resteAPayer<=0.01?'soldee':'partielle'; if(a.etat==='soldee')a.payeLe=dernier; a.reglePar='trello-virement'; change=true; }
+      for(const v of sansMontant){ const a=nv.find((x)=>x.type!=='reste'&&x.etat!=='soldee'); if(!a)break;
+        a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.payeLe=v.date; a.reglePar='trello-virement'; change=true; } }
     if(!change)continue;
     if(inv._acomptesPennylane===undefined)inv._acomptesPennylane=inv.echeancesPennylane||null;
     inv.echeancesPennylane=Object.assign({},inv.echeancesPennylane,{acomptes:nv});
@@ -1514,6 +1554,7 @@ function financeAppliquerStatutAVenir(){
     const st=inv.internalStatus||'';
     if(st!==''&&st!=='a_relancer'&&st!=='a_venir')continue;
     if(!financeEstARecouvrer(inv))continue;
+    { const m=financeEtapeManuelle(inv); if(m){ const c={a_relancer:'a_relancer',a_venir:'a_venir',relance:'en_cours'}[m]; if(st!==c)inv.internalStatus=c; continue; } } // étape choisie à la main
     const cible=((inv.daysLate||0)>0||financeDansQuinzaine(inv))?'a_relancer':'a_venir';
     if(st!==cible){ inv.internalStatus=cible; inv._statutPhaseAuto=true; }
   }
@@ -1576,8 +1617,57 @@ function financeContactHtml(inv){
   const ic=(sym,val,lib)=>val?`<button type="button" class="fin-ct" data-v="${esc(val)}" title="${esc(lib+' : '+val)} — cliquer pour copier" onclick="event.stopPropagation();financeCopier(this)">${sym}</button>`:'';
   return `<div class="fin-ct-wrap">${nom?esc(nom):'<span style="color:var(--text-muted)">—</span>'}${ic('✉',mail,'E-mail')}${ic('☎',tel,'Téléphone')}</div>`;
 }
+// (07/12/2026, F1111 Richard Avocat) Paiement partiel d'après Trello : le client a payé autrement que
+// l'échéancier de la facture (virements de montants libres, notés dans Trello, pas encore rapprochés dans
+// Pennylane). C'est alors ce suivi qui fait foi : déjà payé = Pennylane + Trello, reste attendu = le solde.
+function financePaiementPartiel(inv){
+  const p=inv&&financePartielsTrello.get(String(inv.id)); if(!p||!(Number(p.montant)>0))return null;
+  const ttc=Number(inv.amountTtc)||0; const restePl=Number(inv._restePennylane!=null?inv._restePennylane:inv.remainingAmountTtc)||0;
+  const reste=Math.round((restePl-Number(p.montant))*100)/100; if(!(reste>0.5))return null;
+  return {regle:Math.round((ttc-reste)*100)/100,reste,ttc,details:p.details||[],paiements:p.paiements||[],dejaPl:Math.round((ttc-restePl)*100)/100,late:(inv.daysLate||0)>0};
+}
+// (07/12/2026) Fiche : suivi du paiement partiel. L'échéancier prévu est gardé et situé : les paiements
+// réels (Pennylane puis Trello, par date) couvrent les échéances dans l'ordre. Puis l'historique des
+// paiements (cumul, reste) et la dernière mise à jour du dossier (relance, promesse).
+// Paiements réels (Pennylane puis Trello, par date) répartis sur l'échéancier prévu, dans l'ordre.
+function financeSituerPartiel(inv,pp){
+  pp=pp||financePaiementPartiel(inv); if(!pp)return null;
+  const ac=((inv._acomptesPennylane&&inv._acomptesPennylane.acomptes)||(inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]).filter((a)=>a.type!=='reste'&&a.montant!=null);
+  // paiements dans l'ordre : déjà dans Pennylane (sans date connue) puis ceux de Trello
+  const flux=[]; if(pp.dejaPl>0.5)flux.push({date:null,montant:pp.dejaPl}); for(const p of pp.paiements)flux.push(p);
+  // échéancier prévu, situé
+  let dispo=flux.map((p)=>({date:p.date,m:Number(p.montant)}));
+  const sit=ac.map((a)=>{ let du=Number(a.montant); let couvertLe=null;
+    while(du>0.01&&dispo.length){ const x=dispo[0]; const pris=Math.min(du,x.m); du=Math.round((du-pris)*100)/100; x.m=Math.round((x.m-pris)*100)/100; couvertLe=x.date||couvertLe; if(x.m<=0.01)dispo.shift(); }
+    const paye=Math.round((Number(a.montant)-du)*100)/100;
+    return {a,du,paye,couvertLe}; });
+  return {flux,sit};
+}
+function financePaiementPartielFicheHtml(inv){
+  const pp=financePaiementPartiel(inv); if(!pp)return '';
+  const coul=pp.late?'#dc2626':'#b45309';
+  const {flux,sit}=financeSituerPartiel(inv,pp);
+  let cumul=0; const hist=flux.map((p)=>{ cumul=Math.round((cumul+Number(p.montant))*100)/100; return {...p,cumul,reste:Math.round((pp.ttc-cumul)*100)/100}; });
+  const auj=financeIsoJour(new Date());
+  const ligneEch=(x,i)=>{ const etat=x.du<=0.01?['Couverte','#16a34a']:(x.paye>0?['Partielle','#d97706']:(x.a.date&&x.a.date<auj?['Non payée','#dc2626']:['À venir','#64748b']));
+    return `<div style="display:flex;gap:8px;align-items:center;font-size:12px;padding:3px 0"><i style="width:9px;height:9px;border-radius:50%;background:${etat[1]};display:inline-block;flex-shrink:0"></i><span style="min-width:92px">Échéance ${i+1}</span><span style="min-width:80px;color:var(--text-dim)">${x.a.date?formatDateFR(x.a.date):'—'}</span><span style="min-width:90px">${fmtCA(x.a.montant)}</span><span style="color:${etat[1]};font-weight:600">${etat[0]}${x.du<=0.01&&x.couvertLe?' le '+formatDateFR(x.couvertLe):''}${x.du>0.01&&x.paye>0?' · reste '+fmtCA(x.du):''}</span></div>`; };
+  const d=financeDerniereRelance(inv);
+  const maj=d?`${d.promesse?'Promesse':'Relance'} le ${formatDateFR(String(d.date).slice(0,10))}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.texte?' : « '+financeEscHtml(String(d.texte).slice(0,90))+' »':''}`:'';
+  return `<div style="border:1px solid var(--border);border-left:3px solid ${coul};border-radius:10px;padding:10px 12px;margin:6px 0 10px;background:var(--surface2)">
+<div style="font-weight:700;font-size:13px">Paiement partiel d'après Trello : ${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}</div>
+<div style="font-size:13px;margin-top:2px">Reste attendu : <strong style="color:${coul}">${fmtCA(pp.reste)}</strong>${(inv.daysLate||0)>0?` · <strong style="color:#dc2626">${inv.daysLate} j de retard</strong>${inv.retardEcheanceDue?` <span style="color:var(--text-dim)">(échéance du ${formatDateFR(inv.retardEcheanceDue)} pas entièrement payée)</span>`:''}`:''}</div>
+${maj?`<div style="font-size:12px;margin-top:4px">Dernière mise à jour : ${maj}</div>`:''}
+<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent)">Paiements reçus (${hist.length})</summary>
+${hist.map((h)=>`<div style="display:flex;gap:8px;font-size:12px;padding:2px 0"><span style="min-width:92px">${h.date?formatDateFR(h.date):'Pennylane'}</span><span style="min-width:90px;font-weight:600;color:#15803d">+ ${fmtCA(h.montant)}</span><span style="color:var(--text-dim)">cumul ${fmtCA(h.cumul)} · reste ${fmtCA(h.reste)}</span></div>`).join('')}
+</details>
+${sit.length?`<details style="margin-top:4px"><summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent)">Échéancier prévu (${sit.length} échéances, dont ${sit.filter((x)=>x.du<=0.01).length} couverte${sit.filter((x)=>x.du<=0.01).length>1?'s':''})</summary>${sit.map(ligneEch).join('')}<div style="font-size:11px;color:var(--text-muted);margin-top:4px">Gardé pour l'historique, situé avec les paiements reçus.</div></details>`:''}
+</div>`;
+}
 function financeEcheancesResumeHtml(inv){
   financeStyleListe();
+  { const pp=financePaiementPartiel(inv); if(pp){
+    const tit=(`Paiement partiel d'après Trello — ${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}, reste ${fmtCA(pp.reste)} attendu\n`+pp.details.join('\n')).replace(/"/g,'&quot;');
+    return `<div class="fin-ech" title="${tit}" onclick="event.stopPropagation();openFinanceInvoiceDetail('${inv.id}')"><span class="fin-ech-dots"><i style="background:#16a34a"></i><i style="background:${pp.late?'#dc2626':'#d97706'}"></i></span><span class="fin-ech-txt">Partiel · reste ${fmtCA(pp.reste)}</span></div>`; } }
   const reste=Number(inv.remainingAmountTtc)||0;
   let pts=[];
   const ac=financeAcomptesAuto(inv);
@@ -1791,7 +1881,6 @@ fetch(`${API}/finance/invoices/${id}/comments`,{headers:financeHeaders()}).then(
 fetch(`${API}/finance/invoices/${id}/installments`,{headers:financeHeaders()}).then(r=>r.json()).catch(()=>[]),
 ]);
 financeCommentsCache=comments;
-const statutOptionsHtml=(meta.financeInternalStatuses||[]).map(s=>`<option value="${s}" ${s===inv.internalStatus?'selected':''}>${FINANCE_STATUS_LABEL[s]||s}</option>`).join('');
 // État du formulaire "nouvelle échéance" (pastille de statut, cf. plus
 // haut) — remis au premier statut de la liste à chaque ouverture de fiche.
 financeNewInstallmentStatusId=financeInstallmentStatuses[0]?financeInstallmentStatuses[0].id:null;
@@ -1807,7 +1896,8 @@ document.getElementById('modal-body').innerHTML=`
 <!-- (07/12/2026) Échéances juste sous le nom et les coordonnées du client : on voit tout de suite où en est la facture -->
 <div class="finance-detail-section">
 <div class="form-label">Échéances de paiement</div>
-<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>
+${financePaiementPartielFicheHtml(inv)}
+${financePaiementPartiel(inv)?`<details><summary style="cursor:pointer;font-size:12px;color:var(--text-dim)">Échéances Pennylane (détail modifiable)</summary><div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div></details>`:`<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>`}
 <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
 <div style="display:flex;gap:8px;margin:6px 0 8px;flex-wrap:wrap">
 <input class="form-input" id="finance-installment-label" placeholder="Libellé (optionnel)…" style="max-width:150px">
@@ -1828,11 +1918,12 @@ ${financeFacturesProjetHtml(inv)}
 <div><div class="form-label">Montant HT</div>${fmtCA(Math.abs(Number(inv.amountHt)||0))}</div>
 <div><div class="form-label">Montant TTC</div>${fmtCA(Math.abs(Number(inv.amountTtc)||0))}</div>
 <div><div class="form-label">Restant dû HT</div>${fmtCA(Math.abs(Number(inv.remainingAmountHt)||0))}</div>
-<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong></div>
+<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong>${(()=>{ const pp=financePaiementPartiel(inv); return pp?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">Pennylane · ${fmtCA(pp.reste)} d'après Trello</div>`:''; })()}</div>
 </div>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <button class="btn-secondary" onclick="viewFinanceInvoicePdf('${id}')">📄 Voir le PDF</button>
-<select class="form-select" style="max-width:200px;color:${FINANCE_STATUS_COLOR[inv.internalStatus]||'inherit'}" onchange="patchFinanceInvoice('${id}',{internalStatus:this.value})">${statutOptionsHtml}</select>
+<label style="display:inline-flex;flex-direction:column;gap:2px;font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text-dim)">Étape${financeEtapeSelectHtml(inv,true)}</label>
+<label style="display:inline-flex;flex-direction:column;gap:2px;font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text-dim)">Situation${financeSituationSelectHtml(inv,true)}</label>
 ${inv.customerId?`<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer" title="Toutes les factures de ce client remontent dans le filtre « Alexis »"><input type="checkbox" ${financeApporteur(inv)==='alexis'?'checked':''} onchange="financeDefinirApporteur('${id}','${String(inv.customerId).replace(/'/g,'')}',this.checked?'Alexis':'')"> Client d'Alexis</label>`:''}
 </div>
 </div>

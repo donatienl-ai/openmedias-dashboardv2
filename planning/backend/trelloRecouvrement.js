@@ -688,7 +688,7 @@ function construireRapportComplet(db) {
     const cs = [...new Map([...(cartesDeFacture.get(String(f.id)) || []).map((x) => x.carte), ...((cartesDeFacture.get(String(f.id)) || []).length ? [] : parNomCarte)].map((c) => [c.id, c])).values()];
     const ouvertesClient = (parClient.get(kc) || []).filter((x) => restant(x) > 1 && !['cancelled', 'partially_cancelled', 'archived'].includes(x.status));
     const num = String(f.invoice_number).toUpperCase();
-    const vus = new Set(); let total = 0; const details = [];
+    const vus = new Set(); let total = 0; const details = []; const paiements = [];
     for (const c of cs.flatMap((x) => tousComms.get(x.id) || [])) {
       if (!estPaiement(c.texte) || c.date.slice(0, 10) < String(f.date_emission)) continue;
       const cite = numerosDans(c.texte);
@@ -697,9 +697,9 @@ function construireRapportComplet(db) {
       if (!m || m >= restant(f) - 1) continue;
       const cle = `${m}|${c.date.slice(0, 10)}`;
       if (vus.has(cle)) continue;
-      vus.add(cle); total += m; details.push(`${dateFR(c.date)} : ${eur(m)}${c.pj ? ' (pièce jointe)' : ''}`);
+      vus.add(cle); total += m; details.push(`${dateFR(c.date)} : ${eur(m)}${c.pj ? ' (pièce jointe)' : ''}`); paiements.push({ date: c.date.slice(0, 10), montant: m, texte: String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140) });
     }
-    if (total > 1 && total < restant(f) - 1) rapport.partielsTrello.push({ id: f.id, facture: f.invoice_number, montantTrello: total, details });
+    if (total > 1 && total < restant(f) - 1) rapport.partielsTrello.push({ id: f.id, facture: f.invoice_number, montantTrello: total, details, paiements: paiements.sort((a, b) => (a.date < b.date ? -1 : 1)) });
   }
   // H. Avoirs ↔ factures (15/10/2026, demande Lina : « même raisonnement que F6336 pour
   // tous les avoirs »). 1) lien Pennylane (credited_invoice) ; 2) sinon contexte : même
@@ -1044,7 +1044,11 @@ function construireRapportComplet(db) {
             if (!c.date || c.date.slice(0, 10) < String(f.date_emission || '') || /^\[Pi[èe]ce jointe/.test(c.texte || '') || !estVirementRecu(c.texte, null) || couvreLeReste(c.texte)) continue;
             const n = numerosDans(c.texte); if (n.size ? !n.has(num) : !unique) continue;
             const j = new Date(c.date).getTime(); if (ps.some((p) => Math.abs(new Date(p.date + 'T12:00:00Z').getTime() - j) <= 7 * 86400000)) continue;
-            vs.push({ date: c.date.slice(0, 10), texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
+            // (07/12/2026, F1111 Richard Avocat) montant écrit dans le commentaire : un virement plus petit que
+            // l'échéance est un paiement partiel, il ne la solde pas (le reste dû vient de Pennylane).
+            const mm = String(c.texte).replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i);
+            const montant = mm ? Number(mm[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')) : null;
+            vs.push({ date: c.date.slice(0, 10), montant: montant > 0 ? montant : null, texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
           } }
         if (vs.length) rapport.virementsEch.push({ id: f.id, v: vs.sort((a, b) => (a.date < b.date ? -1 : 1)) }); } }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
@@ -1248,7 +1252,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
       // (03/11/2026) Groupe SCP retiré du dashboard : ses avoirs non plus (ex. F7213).
       const pieceScp = new Set(db.prepare("SELECT i.invoice_number AS n FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id WHERE c.name LIKE '%SCP%'").all().map((x) => String(x.n)));
       const aVerifier = items.filter((x) => x.facture !== 'F5885' && !pieceScp.has(String(x.facture)) && !classees.has(String(x.id)));
-      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], promesses: r.promesses || [], virementsEch: r.virementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
+      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], promesses: r.promesses || [], virementsEch: r.virementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details, paiements: x.paiements || [] })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
