@@ -969,7 +969,8 @@ if(key==='late')return financeEnRetardARelancer(inv);
 if(key==='upcoming'){ const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m==='a_venir'; } if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))); // (07/12/2026) « Pas de date de tournage » = en pause : plus dans À venir
 if(key==='a_relancer_onglet')return financeEstARelancer(inv); // (05/11/2026)
 if(key==='relancee')return financeEstRelancee(inv); // (05/11/2026)
-if(key==='soldees')return inv.internalStatus==='solde'||inv.status==='paid'; // (04/11/2026)
+if(key==='soldees')return !financeCarteAnnulations(inv)&&(inv.internalStatus==='solde'||inv.status==='paid'||(inv.status==='partially_cancelled'&&financeResteDuInv(inv)<=1)); // (04/11/2026 ; 07/12/2026 : avoir partiel qui clôture un dossier payé = soldée, liste ANNULATIONS = annulée)
+if(key==='cancelled')return financeEstAnnulee(inv); // (07/12/2026) liste Trello ANNULATIONS + annulées Pennylane
 if(key==='partially_paid'&&financeEstPartielle(inv))return true;
 const statuses=PENNYLANE_TAB_STATUSES[key];
 if(!statuses||!statuses.includes(inv.status))return false;
@@ -995,8 +996,9 @@ function financeSituationDe(inv){
 function financeEnPause(inv){ return FINANCE_PAUSES.includes(financeSituationDe(inv)); }
 function financeEtapeDe(inv){
   if(inv.status==='cancelled')return 'annule'; // (07/12/2026) annulée par avoir, même si Trello la dit « soldée »
+  if(financeCarteAnnulations(inv)&&financeResteDuInv(inv)<=1)return 'annule'; // projet annulé, rien à encaisser
   if(inv.internalStatus==='solde'||inv.status==='paid')return 'solde';
-  if(inv.status==='partially_cancelled')return 'annule';
+  if(inv.status==='partially_cancelled')return financeResteDuInv(inv)<=1?'solde':'annule';
   if(inv.status==='credit_note')return 'avoir';
   if(financeEnPause(inv))return null;
   if(financeEstRelancee(inv))return 'relance';
@@ -1597,8 +1599,18 @@ function financeRemplaceHtml(inv){
   if(!anc.length)return '';
   return `<div style="font-size:12px;color:var(--text-dim);margin:2px 0 8px">Remplace ${anc.map((i)=>`<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber)}</a>`).join(', ')} (annulée${anc.length>1?'s':''} par avoir)</div>`;
 }
+// (07/12/2026) « Annulées » = décision de l'équipe : carte dans la liste Trello « ANNULATIONS », plus les factures
+// annulées par avoir dans Pennylane (dont les factures refaites) et les avoirs partiels qui laissent un reste dû.
+// Un avoir partiel qui clôture un dossier payé (Once Upon) va dans « Soldées ».
+function financeCarteAnnulations(inv){ return /^\s*annulations?\s*$/i.test(String(financeListesTrello.get(String(inv&&inv.id))||'')); }
+function financeResteDuInv(inv){ return Number(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0))||0; }
+function financeEstAnnulee(inv){ if(!inv||inv.status==='credit_note'||inv.status==='draft')return false; if(financeCarteAnnulations(inv))return true; if(inv.status==='cancelled')return true; return inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1; }
 function financeAnnulationMotif(inv){
-  if(!inv||inv.status!=='cancelled')return null;
+  if(!inv)return null;
+  if(financeCarteAnnulations(inv)){ const r=financeResteDuInv(inv); const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul/i.test(n));
+    return {type:'projet',court:r>1?`Projet annulé · reste dû ${fmtCA(r)}`:'Projet annulé',long:`Projet annulé (liste Trello « ANNULATIONS »${et?`, étiquette « ${financeEscHtml(et)} »`:''})${r>1?` : il reste ${fmtCA(r)} à encaisser, la facture reste suivie dans « À recouvrer ».`:' : rien à encaisser.'}`}; }
+  if(inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1)return {type:'partiel',court:`Avoir partiel · reste dû ${fmtCA(financeResteDuInv(inv))}`,long:`Avoir partiel : il reste ${fmtCA(financeResteDuInv(inv))} à encaisser.`};
+  if(inv.status!=='cancelled')return null;
   const u=financeLiensTrello.get(String(inv.id));
   const remp=u?financeInvoicesCache.filter((i)=>String(i.id)!==String(inv.id)&&financeLiensTrello.get(String(i.id))===u&&!['cancelled','draft','credit_note'].includes(i.status)&&Number(i.amountTtc)>0&&String(i.dateEmission||'')>=String(inv.dateEmission||'')).sort((a,b)=>String(a.dateEmission||'').localeCompare(String(b.dateEmission||''))):[];
   if(remp.length)return {type:'refaite',court:`Refaite → ${remp.map((i)=>i.invoiceNumber).join(', ')}`,long:`Annulée par un avoir et refaite : remplacée par ${remp.map((i)=>`<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber)}</a>`).join(', ')}. Les échéances à suivre sont sur la nouvelle facture.`};
