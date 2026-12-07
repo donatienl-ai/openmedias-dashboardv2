@@ -369,6 +369,8 @@ let financeAVerifier=new Map();
 // (numéros renvoyés par /finance/a-verifier).
 let financeScpNumeros=new Set();
 let financeFatima=new Map(); // commentaires Trello de Fatima Louzi par facture (05/11/2026)
+let financePromesses=new Map(); // (07/12/2026) dernière promesse de paiement / avis de virement par facture (tous les commentaires Trello)
+let financeGclAnnule=new Set(); // (07/12/2026) « GCL annulé » dans Trello : la facture sort du filtre GCL
 let financePaiementsEch=new Map(); // (01/12/2026) échéances réglées notées dans Trello, par facture
 let financeGcl=new Map(); // (25/11/2026) factures des cartes Trello « GCL » : {dates, montants, le, texte, facturesCarte}
 let financeLiensTrello=new Map(); // lien de la carte Trello de chaque facture (05/11/2026)
@@ -394,7 +396,7 @@ financeAVerifier=m;
 financeDecisionsTrello=new Map((d.decisions||[]).map((x)=>[String(x.id),x]));
 financeEtiquettes=new Map((d.etiquettes||[]).map((x)=>[String(x.id),x.e||[]]));
 financeFatima=new Map((d.fatima||[]).map((x)=>[String(x.id),x.c||[]]));
-financeGcl=new Map((d.gcl||[]).map((x)=>[String(x.id),x])); // (25/11/2026) cartes « GCL » + dates de prélèvement
+financeGcl=new Map((d.gcl||[]).filter((x)=>!x.annule).map((x)=>[String(x.id),x])); financeGclAnnule=new Set((d.gcl||[]).filter((x)=>x.annule).map((x)=>String(x.id))); financePromesses=new Map((d.promesses||[]).map((x)=>[String(x.id),x])); // (25/11/2026) cartes « GCL » + dates de prélèvement
 financePaiementsEch=new Map((d.paiementsEch||[]).map((x)=>[String(x.id),x.p||[]])); // (01/12/2026) « n/m le JJ/MM/AAAA » notés par la compta
 financeLiensTrello=new Map((d.liens||[]).map((x)=>[String(x.id),x.u]));
 financeListesTrello=new Map((d.listes||[]).map((x)=>[String(x.id),x.l]));
@@ -914,6 +916,7 @@ const FINANCE_TAB_COLOR={
 all: {bg:'var(--accent-dim)', fg:'var(--accent)'},
 pas_de_date_tournage: {bg:'rgba(168,85,247,0.14)', fg:'#a855f7'},
 gcl: {bg:'rgba(14,165,233,0.14)', fg:'#0284c7'},
+promesse: {bg:'rgba(13,148,136,0.14)', fg:'#0d9488'},
 alexis: {bg:'rgba(20,184,166,0.14)', fg:'#0d9488'},
 upcoming: {bg:'var(--accent-dim)', fg:'var(--accent)'},
 late: {bg:'var(--red-dim)', fg:'#dc2626'},
@@ -948,6 +951,7 @@ if(key==='all')return true;
 if(key==='douteux_manuel')return inv.internalStatus==='douteux';
 if(key==='pas_de_date_tournage')return inv.internalStatus==='pas_de_date_tournage'; // (25/11/2026)
 if(key==='gcl')return financeEstGcl(inv)&&financeResteOuvert(inv); // (01/12/2026) GCL / échéancier Rubypayeur pas encore soldés à 100 %
+if(key==='promesse')return financeEnPromesse(inv); // (07/12/2026) promesses + avis de virement, jusqu'à « Soldée le » / « virement reçu »
 if(key==='alexis')return financeApporteur(inv)==='alexis'; // (01/12/2026) tous les clients d'Alexis, soldées comprises
 if(key==='litige_manuel')return inv.internalStatus==='litige';
 if(key==='report_projet')return inv.internalStatus==='report_projet';
@@ -999,7 +1003,7 @@ counts[key]=list.filter((i)=>financeMatchesFilterKey(i,key)).length;
 counts.douteux_manuel=list.filter((i)=>financeMatchesFilterKey(i,'douteux_manuel')).length;
 counts.litige_manuel=list.filter((i)=>financeMatchesFilterKey(i,'litige_manuel')).length;
 counts.report_projet=list.filter((i)=>financeMatchesFilterKey(i,'report_projet')).length;
-for(const k of ['pas_de_date_tournage','gcl','alexis'])counts[k]=list.filter((i)=>financeMatchesFilterKey(i,k)).length;
+for(const k of ['pas_de_date_tournage','gcl','promesse','alexis'])counts[k]=list.filter((i)=>financeMatchesFilterKey(i,k)).length;
 counts.soldees=list.filter((i)=>financeMatchesFilterKey(i,'soldees')).length;
 counts.a_relancer_onglet=list.filter((i)=>financeMatchesFilterKey(i,'a_relancer_onglet')).length;
 counts.relancee=list.filter((i)=>financeMatchesFilterKey(i,'relancee')).length;
@@ -1019,6 +1023,7 @@ ${chip('litige_manuel','Litige')}
 ${chip('report_projet','Report projet')}
 ${chip('pas_de_date_tournage','Pas de date de tournage','Dossiers suivis en direct par la compta : le client paiera une fois le tournage passé')}
 ${chip('gcl','GCL','Prélèvement GoCardless (étiquette GCL dans Trello) ou échéancier Rubypayeur : factures pas encore soldées, avec l\'avancement des échéances')}
+${chip('promesse','Promesse de paiement','Factures non soldées avec une promesse de paiement ou un avis de virement reçu dans Trello. Elles y restent jusqu\'à « Soldée le … » ou « virement reçu ». Badge rouge : date promise dépassée.')}
 ${chip('alexis','Alexis','Clients apportés par Alexis : toutes leurs factures, soldées comprises')}
 ${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>financeActiveFilters.has(k)).map(([k,l])=>chip(k,l+' ✕','Cliquer pour retirer')).join('')}<select class="finance-tab" title="Ajouter une vue" onchange="financeAjouterFiltre(this.value);this.value=''" style="cursor:pointer;width:auto;max-width:130px;flex:0 0 auto"><option value="">Plus ▾</option>${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>!financeActiveFilters.has(k)).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>${(financeActiveFilters.size>1||!financeActiveFilters.has('all'))?`<button type="button" class="finance-tab" style="opacity:.7" onclick="financeReinitFiltres()" title="Revenir à « À recouvrer » seul">Réinitialiser</button>`:''}
 `;
@@ -1042,6 +1047,7 @@ const FINANCE_STATUTS_RECHERCHABLES=[
   {key:'archived', mots:['archivee','archive']},
   {key:'pas_de_date_tournage', mots:['pas de date de tournage','date de tournage','tournage']},
   {key:'gcl', mots:['gcl','gocardless','prelevement']},
+  {key:'promesse', mots:['promesse de paiement','promesse','avis de virement']},
   {key:'alexis', mots:['alexis']},
   {key:'litige_manuel', mots:['litige']},
   {key:'report_projet', mots:['report projet','report de projet','report']},
@@ -1118,7 +1124,7 @@ wrap.innerHTML=`<table>
 <td><button type="button" class="finance-invoice-link" onclick="openFinanceInvoiceDetail('${inv.id}')">${inv.invoiceNumber||inv.id}</button>${financeLienTrelloHtml(inv)}${financeEmissionDateHtml(inv)}${financeEtiquettesInfoHtml(inv)}</td>
 <td>${inv.customerName||'—'}</td>
 <td>${financeContactHtml(inv)}</td>
-<td><select class="form-select finance-inline-select" style="color:${FINANCE_STATUS_COLOR[inv.internalStatus]||'inherit'};min-width:120px" onchange="patchFinanceInvoice('${inv.id}',{internalStatus:this.value})">${statutOptionsHtml(inv)}</select>${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
+<td><select class="form-select finance-inline-select" style="color:${FINANCE_STATUS_COLOR[inv.internalStatus]||'inherit'};min-width:120px" onchange="patchFinanceInvoice('${inv.id}',{internalStatus:this.value})">${statutOptionsHtml(inv)}</select>${financePromesseHtml(inv)}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
 <td>${financeEcheancesResumeHtml(inv)}</td>
 <td>${financeRetardBarHtml(inv)}</td>
 <td style="font-weight:600;color:var(--accent)">${fmtCA(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:inv.remainingAmount)}${financeExclusEncoursBadge(inv)}</td>
@@ -1197,7 +1203,7 @@ function financeEstARelancer(inv){ return financeDansListeARelancer(inv)&&(!fina
 // Onglet « Relancé » (05/11/2026, Lina) : toute facture à recouvrer relancée il y a moins de 7 jours,
 // quel que soit son statut (report projet, pas encore échue…).
 function financeEstRelancee(inv){ return financeEstARecouvrer(inv)&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
-function financeDerniereRelanceHtml(inv){ const d=financeDerniereRelance(inv); if(!d)return ''; return `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${d.promesse?'Promesse':'Relancé'} le ${formatDateFR(String(d.date).slice(0,10))}${d.promesse&&d.dp?' (paiement annoncé le '+formatDateFR(String(d.dp))+')':''}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.a?' · '+financeEscHtml(d.a):''}</div>`; }
+function financeDerniereRelanceHtml(inv){ const d=financeDerniereRelance(inv); if(!d)return ''; if(d.promesse&&financePromesseActive(inv))return ''; /* (07/12/2026) déjà affichée par financePromesseHtml */ return `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${d.promesse?'Promesse':'Relancé'} le ${formatDateFR(String(d.date).slice(0,10))}${d.promesse&&d.dp?' (paiement annoncé le '+formatDateFR(String(d.dp))+')':''}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.a?' · '+financeEscHtml(d.a):''}</div>`; }
 // Dernier commentaire utile de la carte Trello, avec son auteur (05/11/2026, Lina) — sauf si c'est la relance déjà affichée.
 function financeDernierCommentaireHtml(inv){ const c=financeCommentairesFatima(inv)[0]; if(!c||!c.date)return ''; const d=financeDerniereRelance(inv); if(d&&d.date===c.date)return ''; const t=String(c.texte||''); return `<div title="${financeEscHtml(t)}" style="font-size:11px;color:var(--text-muted);margin-top:2px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Dernier com. ${formatDateFR(String(c.date).slice(0,10)).slice(0,5)} · ${financeEscHtml(c.a||'Trello')} : ${financeEscHtml(t)}</div>`; }
 function financeFatimaHtml(inv){
@@ -1271,7 +1277,21 @@ function financeQuinzaineTexte(){ const q=financeQuinzaine(); return `du ${forma
 // Reste dû non soldé (filtres GCL et Alexis).
 function financeResteOuvert(inv){ const r=Number(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0))||0; return r>1&&inv.internalStatus!=='solde'&&!(inv.status&&FINANCE_HORS_RECOUVREMENT.includes(inv.status)); }
 // Prélèvement GoCardless : étiquette « GCL » (ou « CGL ») sur la carte Trello.
-function financeEstGcl(inv){ const k=String(inv.id); return financeGcl.has(k)||(financeEtiquettes.get(k)||[]).some((e)=>/^\s*(gcl|cgl)\b/i.test(e.n||'')); }
+// ── Promesse de paiement (07/12/2026) ─────────────────────────────────────────
+// Dernière promesse (« va régler le 15/12 », « virement sera effectué vendredi 4 décembre ») ou
+// avis de virement reçu, lue dans tous les commentaires de la carte. La facture reste dans le filtre
+// tant qu'elle n'est pas soldée (« Soldée le … » ou « virement reçu » dans Trello).
+function financePromesseActive(inv){ return inv&&financeResteOuvert(inv)?financePromesses.get(String(inv.id))||null:null; }
+function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'); }
+function financePromesseNonTenue(inv){ const p=financePromesseActive(inv); return !!p&&!p.avis&&!!p.dp&&String(p.dp).slice(0,10)<financeIsoJour(new Date()); }
+function financePromesseHtml(inv){
+  const p=financePromesseActive(inv); if(!p)return '';
+  const le=formatDateFR(String(p.date).slice(0,10)); const qui=p.a?' · '+financeEscHtml(p.a):''; const titre=financeEscHtml(p.texte||'');
+  if(p.avis)return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Avis de virement reçu le ${le} · en attente de confirmation${qui}</div>`;
+  if(financePromesseNonTenue(inv))return `<div title="${titre}" style="font-size:11px;margin-top:2px"><span style="display:inline-block;padding:1px 6px;border-radius:999px;background:var(--red-dim);color:#dc2626;font-weight:600">Promesse non tenue</span> <span style="color:var(--text-muted)">paiement annoncé le ${formatDateFR(String(p.dp).slice(0,10))} (promesse du ${le})${qui}</span></div>`;
+  return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Promesse du ${le}${p.dp?' · paiement annoncé le '+formatDateFR(String(p.dp).slice(0,10)):''}${qui}</div>`;
+}
+function financeEstGcl(inv){ const k=String(inv.id); if(financeGclAnnule.has(k))return false; return financeGcl.has(k)||(financeEtiquettes.get(k)||[]).some((e)=>/^\s*(gcl|cgl)\b/i.test(e.n||'')); }
 function financeApporteur(inv){ return financeNormTxt(inv&&inv.apporteur||''); }
 // Toutes les échéances d'une facture, dans l'ordre : échéancier Pennylane (mention
 // spéciale) s'il existe, sinon échéance de la facture puis échéances ajoutées.
