@@ -1181,7 +1181,8 @@ function financeEscHtml(s){ return String(s==null?'':s).replace(/[&<>"']/g,(c)=>
 function financeCommentairesFatima(inv){ return financeFatima.get(String(inv&&inv.id))||[]; }
 function financeDerniereRelance(inv){
   let best=null;
-  for(const c of financeCommentairesFatima(inv)){ if((c.relance||c.promesse)&&c.date&&(!best||c.date>best.date))best={date:c.date,canal:c.canal||null,a:c.a||null,promesse:!!c.promesse&&!c.relance,dp:c.dp||null}; }
+  const payeApres=(d)=>(financePaiementsEch.get(String(inv&&inv.id))||[]).some((p)=>p.date&&p.date>=String(d).slice(0,10)); // (07/12/2026, F7529) promesse tenue
+  for(const c of financeCommentairesFatima(inv)){ if(c.promesse&&!c.relance&&c.date&&payeApres(c.date))continue; if((c.relance||c.promesse)&&c.date&&(!best||c.date>best.date))best={date:c.date,canal:c.canal||null,a:c.a||null,promesse:!!c.promesse&&!c.relance,dp:c.dp||null}; }
   if(inv&&inv.lastRelanceAt&&(!best||String(inv.lastRelanceAt)>best.date))best={date:String(inv.lastRelanceAt),canal:null};
   return best;
 }

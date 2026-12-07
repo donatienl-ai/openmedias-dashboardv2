@@ -30,7 +30,10 @@ function analyserCommentaireRelance(texte) {
   const sansAvis = t.replace(RE_AVIS_VIREMENT, ' ');
   const avis = /(avis|preuve|justificatif|copie)\s+(de|du)\s+virement[^.\n]{0,40}(re[çc]u|en pj|en pi[èe]ce jointe|ci-?joint|joint|transmis)|(re[çc]u|ci-?joint)[^.\n]{0,25}(avis|preuve|justificatif|copie)\s+(de|du)\s+virement/i.test(t)
     && !/ferai suivre|enverr|transmettr|d[èe]s que/i.test(t);
-  const promesse = avis || (!/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis) && /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|avis de virement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i.test(t));
+  // (07/12/2026, F7529) Consigne envoyée par nous au client (« merci de nous transmettre l'avis de
+  // virement », « veuillez trouver ci-joint la facture ») : ce n'est pas une promesse du client.
+  const consigne = /merci de (bien vouloir )?nous (transmettre|envoyer|faire parvenir|adresser)|veuillez trouver ci-?joint (la|notre) facture|pourriez-vous|pouvez-vous nous/i.test(t);
+  const promesse = !consigne && (avis || (!/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis) && /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i.test(t)));
   let datePromesse = null;
   if (promesse && !avis) { const m = t.match(/(?:le|au|avant le|pour le|d'ici le)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i); if (m) { const now = new Date(); let y = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : now.getFullYear(); const mo = Number(m[2]); if (!m[3] && mo < now.getMonth() + 1 - 6) y += 1; if (mo >= 1 && mo <= 12 && Number(m[1]) >= 1 && Number(m[1]) <= 31) datePromesse = `${y}-${String(mo).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; } }
   if (promesse && !avis && !datePromesse) { // (07/12/2026) « vendredi 4 décembre »
@@ -990,6 +993,11 @@ function construireRapportComplet(db) {
           const an = analyserCommentaireRelance(c.texte); if (!an.promesse) continue;
           if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) };
         } }
+      // (07/12/2026, F7529) Paiement noté APRÈS la promesse (« 1/4 le 11/11/2026 ») : la promesse est
+      // tenue, elle ne s'affiche plus. La facture reste suivie normalement pour les échéances suivantes.
+      if (best) { const apres = []; for (const id of vus) for (const p of paiementsEcheances(tousComms.get(id) || [])) if (p.date >= best.date.slice(0, 10)) apres.push(p);
+        const vir = [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)));
+        if (apres.length || vir) best = null; }
       if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
