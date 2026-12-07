@@ -488,7 +488,8 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     let deadlineStatusId = resolveStatusId(req.body.deadlineStatusId);
     if (deadlineStatusId === false) return res.status(400).json({ error: 'Statut d\'échéance introuvable' });
     if (deadlineStatusId === null) deadlineStatusId = defaultInstallmentStatusId();
-    const manuelLe = req.body.internalStatus !== undefined ? new Date().toISOString() : (existing.internal_status_manual_at || null);
+    // (07/12/2026) statutAuto : Situation « Aucune » → la facture repasse en suivi automatique (pas de choix manuel retenu).
+    const manuelLe = req.body.statutAuto === true ? null : (req.body.internalStatus !== undefined ? new Date().toISOString() : (existing.internal_status_manual_at || null));
     db.prepare('UPDATE pennylane_invoices SET internal_status=?, deadline=?, deadline_manual=?, deadline_manual_at=?, deadline_status_id=?, internal_status_manual_at=? WHERE id=?')
       .run(internalStatus, deadline, deadlineManual, deadlineManualAt, deadlineStatusId === undefined ? existing.deadline_status_id : deadlineStatusId, manuelLe, req.params.id);
     maybeAutoSolde(req.params.id);
