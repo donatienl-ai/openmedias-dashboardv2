@@ -369,6 +369,7 @@ let financeAVerifier=new Map();
 // (numéros renvoyés par /finance/a-verifier).
 let financeScpNumeros=new Set();
 let financeFatima=new Map(); // commentaires Trello de Fatima Louzi par facture (05/11/2026)
+let financeVirementsEch=new Map(); // (07/12/2026) « virement reçu » sur facture en plusieurs échéances
 let financePromesses=new Map(); // (07/12/2026) dernière promesse de paiement / avis de virement par facture (tous les commentaires Trello)
 let financeGclAnnule=new Set(); // (07/12/2026) « GCL annulé » dans Trello : la facture sort du filtre GCL
 let financePaiementsEch=new Map(); // (01/12/2026) échéances réglées notées dans Trello, par facture
@@ -396,7 +397,7 @@ financeAVerifier=m;
 financeDecisionsTrello=new Map((d.decisions||[]).map((x)=>[String(x.id),x]));
 financeEtiquettes=new Map((d.etiquettes||[]).map((x)=>[String(x.id),x.e||[]]));
 financeFatima=new Map((d.fatima||[]).map((x)=>[String(x.id),x.c||[]]));
-financeGcl=new Map((d.gcl||[]).filter((x)=>!x.annule).map((x)=>[String(x.id),x])); financeGclAnnule=new Set((d.gcl||[]).filter((x)=>x.annule).map((x)=>String(x.id))); financePromesses=new Map((d.promesses||[]).map((x)=>[String(x.id),x])); // (25/11/2026) cartes « GCL » + dates de prélèvement
+financeGcl=new Map((d.gcl||[]).filter((x)=>!x.annule).map((x)=>[String(x.id),x])); financeGclAnnule=new Set((d.gcl||[]).filter((x)=>x.annule).map((x)=>String(x.id))); financePromesses=new Map((d.promesses||[]).map((x)=>[String(x.id),x])); financeVirementsEch=new Map((d.virementsEch||[]).map((x)=>[String(x.id),x.v||[]])); // (25/11/2026) cartes « GCL » + dates de prélèvement
 financePaiementsEch=new Map((d.paiementsEch||[]).map((x)=>[String(x.id),x.p||[]])); // (01/12/2026) « n/m le JJ/MM/AAAA » notés par la compta
 financeLiensTrello=new Map((d.liens||[]).map((x)=>[String(x.id),x.u]));
 financeListesTrello=new Map((d.listes||[]).map((x)=>[String(x.id),x.l]));
@@ -1399,12 +1400,15 @@ function financeAppliquerGcl(){
 // référence du reste dû de la facture ; ceci ne sert qu'au suivi des échéances.
 function financeAppliquerPaiementsEcheances(){
   for(const inv of financeInvoicesCache){
-    const ps=financePaiementsEch.get(String(inv.id)); if(!ps||!ps.length)continue;
+    const ps=financePaiementsEch.get(String(inv.id))||[]; const vs=financeVirementsEch.get(String(inv.id))||[]; if(!ps.length&&!vs.length)continue;
     const ac=financeAcomptesAuto(inv); if(!ac.length)continue;
     const nv=ac.map((a)=>Object.assign({},a)); let change=false;
-    for(const p of ps){ if(p.m!==nv.length)continue; const a=nv[p.n-1]; if(!a||a.type==='reste')continue;
+    for(const p of ps){ if(p.m!==nv.filter((a)=>a.type!=='reste').length)continue; const a=nv[p.n-1]; if(!a||a.type==='reste')continue; // « 1/4 » ne vaut que si la facture a bien 4 échéances
       a.payeLe=p.date; change=true;
       if(a.etat!=='soldee'){ a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.reglePar='trello-commentaire'; } }
+    // (07/12/2026) « virement reçu » : solde l'échéance en cours (la première pas encore réglée), pas la facture.
+    for(const v of vs){ const a=nv.find((x)=>x.type!=='reste'&&x.etat!=='soldee'); if(!a)break;
+      a.regle=a.montant; a.resteAPayer=0; a.etat='soldee'; a.payeLe=v.date; a.reglePar='trello-virement'; change=true; }
     if(!change)continue;
     if(inv._acomptesPennylane===undefined)inv._acomptesPennylane=inv.echeancesPennylane||null;
     inv.echeancesPennylane=Object.assign({},inv.echeancesPennylane,{acomptes:nv});

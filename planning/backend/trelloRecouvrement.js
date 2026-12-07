@@ -837,6 +837,7 @@ function construireRapportComplet(db) {
   rapport.liensTrello = []; // 05/11/2026 : lien de la carte Trello de chaque facture (carte ouverte en priorité)
   rapport.listesFactures = []; // 05/11/2026 : colonne Trello de cette carte (report projet / diffusion faite)
   rapport.etiquettesFactures = []; // étiquettes Trello « recouvrement » de chaque facture, pour l'affichage et la recherche
+  rapport.virementsEch = []; // 07/12/2026 : « virement reçu » sur facture en plusieurs échéances
   rapport.promesses = []; // 07/12/2026 : dernière promesse de paiement / avis de virement par facture
   rapport.paiementsEch = []; // 01/12/2026 : échéances réglées notées « n/m le JJ/MM/AAAA » par la compta
   rapport.gcl = []; // 25/11/2026 : factures des cartes « GCL » (prélèvement GoCardless) + dates de prélèvement prévues
@@ -929,6 +930,11 @@ function construireRapportComplet(db) {
     const entrees = cartesDeFacture.get(String(f.id)) || [];
     const ttc = Number(f.amount) || 0, reste = restant(f);
     let statut = null, resteReel = null; const notes = []; let lien = entrees[0] ? entrees[0].carte.shortUrl : null;
+    // (07/12/2026) Facture en plusieurs échéances (acomptes Pennylane, étiquette GCL, échéancier Rubypayeur) :
+    // « virement reçu » solde l'échéance en cours, pas la facture — sauf si le montant écrit couvre le reste dû.
+    let nbEchF = 0; if (echeancesLib) { try { nbEchF = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEchF = 0; } }
+    const multiEch = nbEchF >= 2 || entrees.some(({ carte }) => !carte.closed && ((carte.idLabels || []).some((idl) => RE_ETIQUETTE_GCL.test(String(etiquettes.get(idl) || ''))) || (tousComms.get(carte.id) || []).some((c) => estEcheancierRubypayeur(c.texte))));
+    const couvreLeReste = (t) => { const m = String(t || '').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i); if (!m) return false; const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); return v >= reste - 1; };
     if (f.status === 'cancelled') { statut = 'solde'; resteReel = 0; notes.push('Annulée dans Pennylane → Soldée'); }
     for (const { carte } of entrees) {
       if (carte.closed) continue;
@@ -941,7 +947,7 @@ function construireRapportComplet(db) {
         && /\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(c.texte || '') && !/\b(pas|non|plus|jamais)\s+(encore\s+)?sold/i.test(c.texte || '')
         && (!numerosDans(c.texte).size || numerosDans(c.texte).has(num)))
         || (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
-        && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && estVirementRecu(c.texte, reste)
+        && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && estVirementRecu(c.texte, reste) && (!multiEch || couvreLeReste(c.texte))
         && (numerosDans(c.texte).size ? numerosDans(c.texte).has(num) : (facturesOuvertesParCarte.get(carte.id) || new Set()).size <= 1));
       if ((bas.includes('soldée') || bas.includes('soldee') || bas.includes('clôture dossier') || bas.includes('cloture dossier')) && soldeeValable) {
         statut = 'solde'; resteReel = 0; lien = carte.shortUrl; notes.push(`Trello : étiquette « ${noms.find((x) => /sold|cl[ôo]ture/i.test(x))} »${pose ? ' (posée le ' + dateFR(pose) + ')' : ''} → Soldée${reste > 1 ? ', Pennylane affiche encore ' + reste.toFixed(2) + ' € (à rapprocher)' : ''}`);
@@ -995,7 +1001,7 @@ function construireRapportComplet(db) {
         } }
       // (07/12/2026) « virement reçu » noté après la promesse : promesse tenue. Pour les factures en
       // plusieurs échéances, la promesse est rattachée à une échéance côté écran (financeRangPromesse).
-      if (best && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)))) best = null;
+      if (best && !multiEch && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)))) best = null;
       if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
@@ -1024,7 +1030,19 @@ function construireRapportComplet(db) {
         const plusieurs = (facturesOuvertesParCarte.get(carte.id) || new Set()).size > 1;
         let nbEch = 0; if (plusieurs && echeancesLib) { try { nbEch = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEch = 0; } }
         for (const p of paiementsEcheances(tousComms.get(carte.id) || [])) if (!plusieurs || p.m === nbEch) ps.push(p); }
-      if (ps.length) rapport.paiementsEch.push({ id: f.id, p: ps }); }
+      if (ps.length) rapport.paiementsEch.push({ id: f.id, p: ps });
+      // (07/12/2026) « virement reçu » sur une facture en plusieurs échéances : l'écran solde l'échéance en
+      // cours. Ignoré s'il est noté à 7 jours près d'un « n/m le JJ/MM/AAAA » (même paiement noté deux fois).
+      if (multiEch) { const vs = []; const vus2 = new Set();
+        for (const { carte } of entrees) { if (carte.closed || vus2.has(carte.id)) continue; vus2.add(carte.id);
+          const unique = (facturesOuvertesParCarte.get(carte.id) || new Set()).size <= 1;
+          for (const c of (tousComms.get(carte.id) || [])) {
+            if (!c.date || c.date.slice(0, 10) < String(f.date_emission || '') || /^\[Pi[èe]ce jointe/.test(c.texte || '') || !estVirementRecu(c.texte, null) || couvreLeReste(c.texte)) continue;
+            const n = numerosDans(c.texte); if (n.size ? !n.has(num) : !unique) continue;
+            const j = new Date(c.date).getTime(); if (ps.some((p) => Math.abs(new Date(p.date + 'T12:00:00Z').getTime() - j) <= 7 * 86400000)) continue;
+            vs.push({ date: c.date.slice(0, 10), texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
+          } }
+        if (vs.length) rapport.virementsEch.push({ id: f.id, v: vs.sort((a, b) => (a.date < b.date ? -1 : 1)) }); } }
     { const e = entrees.find((x) => x.carte && !x.carte.closed) || entrees[0]; if (e && e.carte && e.carte.shortUrl) rapport.liensTrello.push({ id: f.id, u: e.carte.shortUrl }); if (e && e.liste) rapport.listesFactures.push({ id: f.id, l: e.liste }); }
       if (statut || resteReel != null) rapport.decisionsTrello.push({ id: f.id, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
   }
@@ -1209,7 +1227,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
       // (03/11/2026) Groupe SCP retiré du dashboard : ses avoirs non plus (ex. F7213).
       const pieceScp = new Set(db.prepare("SELECT i.invoice_number AS n FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id WHERE c.name LIKE '%SCP%'").all().map((x) => String(x.n)));
       const aVerifier = items.filter((x) => x.facture !== 'F5885' && !pieceScp.has(String(x.facture)) && !classees.has(String(x.id)));
-      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], promesses: r.promesses || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
+      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], promesses: r.promesses || [], virementsEch: r.virementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
