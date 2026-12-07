@@ -1518,7 +1518,7 @@ function financeAppliquerGcl(){
 // référence du reste dû de la facture ; ceci ne sert qu'au suivi des échéances.
 function financeAppliquerPaiementsEcheances(){
   for(const inv of financeInvoicesCache){
-    const ps=financePaiementsEch.get(String(inv.id))||[]; const vs=financeVirementsEch.get(String(inv.id))||[]; if(!ps.length&&!vs.length)continue;
+    const ps=financePaiementsEch.get(String(inv.id))||[]; const vs=financePartielsTrello.has(String(inv.id))?[]:(financeVirementsEch.get(String(inv.id))||[]); // (07/12/2026, F1111) paiement partiel Trello : il fait foi if(!ps.length&&!vs.length)continue;
     const ac=financeAcomptesAuto(inv); if(!ac.length)continue;
     const nv=ac.map((a)=>Object.assign({},a)); let change=false;
     for(const p of ps){ if(p.m!==nv.filter((a)=>a.type!=='reste').length)continue; const a=nv[p.n-1]; if(!a||a.type==='reste')continue; // « 1/4 » ne vaut que si la facture a bien 4 échéances
@@ -1613,8 +1613,20 @@ function financeContactHtml(inv){
   const ic=(sym,val,lib)=>val?`<button type="button" class="fin-ct" data-v="${esc(val)}" title="${esc(lib+' : '+val)} — cliquer pour copier" onclick="event.stopPropagation();financeCopier(this)">${sym}</button>`:'';
   return `<div class="fin-ct-wrap">${nom?esc(nom):'<span style="color:var(--text-muted)">—</span>'}${ic('✉',mail,'E-mail')}${ic('☎',tel,'Téléphone')}</div>`;
 }
+// (07/12/2026, F1111 Richard Avocat) Paiement partiel d'après Trello : le client a payé autrement que
+// l'échéancier de la facture (virements de montants libres, notés dans Trello, pas encore rapprochés dans
+// Pennylane). C'est alors ce suivi qui fait foi : déjà payé = Pennylane + Trello, reste attendu = le solde.
+function financePaiementPartiel(inv){
+  const p=inv&&financePartielsTrello.get(String(inv.id)); if(!p||!(Number(p.montant)>0))return null;
+  const ttc=Number(inv.amountTtc)||0; const restePl=Number(inv._restePennylane!=null?inv._restePennylane:inv.remainingAmountTtc)||0;
+  const reste=Math.round((restePl-Number(p.montant))*100)/100; if(!(reste>0.5))return null;
+  return {regle:Math.round((ttc-reste)*100)/100,reste,ttc,details:p.details||[],late:(inv.daysLate||0)>0};
+}
 function financeEcheancesResumeHtml(inv){
   financeStyleListe();
+  { const pp=financePaiementPartiel(inv); if(pp){
+    const tit=(`Paiement partiel d'après Trello — ${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}, reste ${fmtCA(pp.reste)} attendu\n`+pp.details.join('\n')).replace(/"/g,'&quot;');
+    return `<div class="fin-ech" title="${tit}" onclick="event.stopPropagation();openFinanceInvoiceDetail('${inv.id}')"><span class="fin-ech-dots"><i style="background:#16a34a"></i><i style="background:${pp.late?'#dc2626':'#d97706'}"></i></span><span class="fin-ech-txt">Partiel · reste ${fmtCA(pp.reste)}</span></div>`; } }
   const reste=Number(inv.remainingAmountTtc)||0;
   let pts=[];
   const ac=financeAcomptesAuto(inv);
@@ -1843,6 +1855,7 @@ document.getElementById('modal-body').innerHTML=`
 <!-- (07/12/2026) Échéances juste sous le nom et les coordonnées du client : on voit tout de suite où en est la facture -->
 <div class="finance-detail-section">
 <div class="form-label">Échéances de paiement</div>
+${(()=>{ const pp=financePaiementPartiel(inv); if(!pp)return ''; return `<div style="border:1px solid var(--border);border-left:3px solid ${pp.late?'#dc2626':'#d97706'};border-radius:10px;padding:10px 12px;margin:6px 0 10px;background:var(--surface2)"><div style="font-weight:700;font-size:13px">Paiement partiel d'après Trello : ${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}</div><div style="font-size:13px;margin-top:2px">Reste attendu : <strong style="color:${pp.late?'#dc2626':'#b45309'}">${fmtCA(pp.reste)}</strong>${pp.late?' · en retard':''}</div><div style="font-size:11px;color:var(--text-dim);margin-top:4px">${pp.details.map(financeEscHtml).join(' · ')}</div><div style="font-size:11px;color:var(--text-muted);margin-top:4px">Le client ne suit plus l'échéancier de la facture ci-dessous (gardé pour mémoire). Paiements pas encore rapprochés dans Pennylane.</div></div>`; })()}
 <div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>
 <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
 <div style="display:flex;gap:8px;margin:6px 0 8px;flex-wrap:wrap">
