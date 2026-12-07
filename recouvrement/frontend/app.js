@@ -1297,7 +1297,7 @@ function financeRangPromesse(inv,dateCom){
 }
 function financePromesseTenue(inv,dateCom){ const r=financeRangPromesse(inv,dateCom); return !!(r&&r.tenue); }
 // (07/12/2026) Litiges (stand-by Forbes) et douteux (procédures) : jamais dans « Promesse de paiement ».
-const FINANCE_HORS_PROMESSE=['litige','douteux'];
+const FINANCE_HORS_PROMESSE=['litige','douteux','report_projet']; // report projet aussi ; « Pas de date de tournage » reste dans le filtre
 function financePromesseActive(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; return p; }
 function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'); }
 function financePromesseNonTenue(inv){ const p=financePromesseActive(inv); return !!p&&!p.avis&&!!p.dp&&String(p.dp).slice(0,10)<financeIsoJour(new Date()); }
