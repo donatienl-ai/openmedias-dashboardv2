@@ -97,6 +97,9 @@ function calculerEcheances({ mention, montantTtc, restant, status, aujourdhui })
     alertes.push(`La somme des acomptes (${somme.toFixed(2)} €) ne correspond pas au montant TTC (${total.toFixed(2)} €)`);
   }
   if (status === 'partially_cancelled') alertes.push('Facture partiellement annulée par un avoir : le montant couvert inclut l\'avoir');
+  // (07/12/2026, F7388 / F7547) Facture annulée par un avoir : rien n'a été payé, les échéances sont annulées
+  // (avant : reste 0 € → toutes affichées « réglées »).
+  if (status === 'cancelled') return { acomptes: acomptes.map((a) => ({ ...a, regle: 0, resteAPayer: 0, etat: 'annulee' })), alertes };
   let dispo = couvert;
   const res = acomptes.map((a) => {
     let regle = null; let etat = 'inconnu';
