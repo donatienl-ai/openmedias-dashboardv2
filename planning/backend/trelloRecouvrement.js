@@ -993,11 +993,9 @@ function construireRapportComplet(db) {
           const an = analyserCommentaireRelance(c.texte); if (!an.promesse) continue;
           if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) };
         } }
-      // (07/12/2026, F7529) Paiement noté APRÈS la promesse (« 1/4 le 11/11/2026 ») : la promesse est
-      // tenue, elle ne s'affiche plus. La facture reste suivie normalement pour les échéances suivantes.
-      if (best) { const apres = []; for (const id of vus) for (const p of paiementsEcheances(tousComms.get(id) || [])) if (p.date >= best.date.slice(0, 10)) apres.push(p);
-        const vir = [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)));
-        if (apres.length || vir) best = null; }
+      // (07/12/2026) « virement reçu » noté après la promesse : promesse tenue. Pour les factures en
+      // plusieurs échéances, la promesse est rattachée à une échéance côté écran (financeRangPromesse).
+      if (best && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)))) best = null;
       if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);

@@ -1181,8 +1181,7 @@ function financeEscHtml(s){ return String(s==null?'':s).replace(/[&<>"']/g,(c)=>
 function financeCommentairesFatima(inv){ return financeFatima.get(String(inv&&inv.id))||[]; }
 function financeDerniereRelance(inv){
   let best=null;
-  const payeApres=(d)=>(financePaiementsEch.get(String(inv&&inv.id))||[]).some((p)=>p.date&&p.date>=String(d).slice(0,10)); // (07/12/2026, F7529) promesse tenue
-  for(const c of financeCommentairesFatima(inv)){ if(c.promesse&&!c.relance&&c.date&&payeApres(c.date))continue; if((c.relance||c.promesse)&&c.date&&(!best||c.date>best.date))best={date:c.date,canal:c.canal||null,a:c.a||null,promesse:!!c.promesse&&!c.relance,dp:c.dp||null}; }
+  for(const c of financeCommentairesFatima(inv)){ if(c.promesse&&!c.relance&&c.date&&financePromesseTenue(inv,c.date))continue; /* (07/12/2026) promesse tenue : on passe à l'échéance suivante */ if((c.relance||c.promesse)&&c.date&&(!best||c.date>best.date))best={date:c.date,canal:c.canal||null,a:c.a||null,promesse:!!c.promesse&&!c.relance,dp:c.dp||null}; }
   if(inv&&inv.lastRelanceAt&&(!best||String(inv.lastRelanceAt)>best.date))best={date:String(inv.lastRelanceAt),canal:null};
   return best;
 }
@@ -1282,15 +1281,28 @@ function financeResteOuvert(inv){ const r=Number(inv.remainingAmountTtc!=null?in
 // Dernière promesse (« va régler le 15/12 », « virement sera effectué vendredi 4 décembre ») ou
 // avis de virement reçu, lue dans tous les commentaires de la carte. La facture reste dans le filtre
 // tant qu'elle n'est pas soldée (« Soldée le … » ou « virement reçu » dans Trello).
-function financePromesseActive(inv){ return inv&&financeResteOuvert(inv)?financePromesses.get(String(inv.id))||null:null; }
+// (07/12/2026) Factures en plusieurs échéances : une promesse vaut pour l'échéance qui était due
+// quand elle a été faite (la première pas encore réglée à cette date). Quand CETTE échéance est
+// réglée, la promesse est tenue et ne s'affiche plus : on suit l'échéance suivante normalement
+// (relance, quinzaine, nouvelle promesse…). Échéance réglée sans date connue = réglée avant.
+function financeRangPromesse(inv,dateCom){
+  const ac=financeAcomptesAuto(inv).filter((a)=>a.type!=='reste'); if(ac.length<2)return null;
+  const jour=String(dateCom||'').slice(0,10);
+  const i=ac.findIndex((a)=>!(a.etat==='soldee'&&(!a.payeLe||String(a.payeLe).slice(0,10)<jour)));
+  if(i<0)return {rang:null,total:ac.length,tenue:true};
+  return {rang:i+1,total:ac.length,tenue:ac[i].etat==='soldee'};
+}
+function financePromesseTenue(inv,dateCom){ const r=financeRangPromesse(inv,dateCom); return !!(r&&r.tenue); }
+function financePromesseActive(inv){ if(!inv||!financeResteOuvert(inv))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; return p; }
 function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'); }
 function financePromesseNonTenue(inv){ const p=financePromesseActive(inv); return !!p&&!p.avis&&!!p.dp&&String(p.dp).slice(0,10)<financeIsoJour(new Date()); }
 function financePromesseHtml(inv){
   const p=financePromesseActive(inv); if(!p)return '';
   const le=formatDateFR(String(p.date).slice(0,10)); const qui=p.a?' · '+financeEscHtml(p.a):''; const titre=financeEscHtml(p.texte||'');
-  if(p.avis)return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Avis de virement reçu le ${le} · en attente de confirmation${qui}</div>`;
-  if(financePromesseNonTenue(inv))return `<div title="${titre}" style="font-size:11px;margin-top:2px"><span style="display:inline-block;padding:1px 6px;border-radius:999px;background:var(--red-dim);color:#dc2626;font-weight:600">Promesse non tenue</span> <span style="color:var(--text-muted)">paiement annoncé le ${formatDateFR(String(p.dp).slice(0,10))} (promesse du ${le})${qui}</span></div>`;
-  return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Promesse du ${le}${p.dp?' · paiement annoncé le '+formatDateFR(String(p.dp).slice(0,10)):''}${qui}</div>`;
+  const r=financeRangPromesse(inv,p.date); const ech=r&&r.rang?` · échéance ${r.rang}/${r.total}`:'';
+  if(p.avis)return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Avis de virement reçu le ${le}${ech} · en attente de confirmation${qui}</div>`;
+  if(financePromesseNonTenue(inv))return `<div title="${titre}" style="font-size:11px;margin-top:2px"><span style="display:inline-block;padding:1px 6px;border-radius:999px;background:var(--red-dim);color:#dc2626;font-weight:600">Promesse non tenue</span> <span style="color:var(--text-muted)">paiement annoncé le ${formatDateFR(String(p.dp).slice(0,10))} (promesse du ${le}${ech})${qui}</span></div>`;
+  return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Promesse du ${le}${ech}${p.dp?' · paiement annoncé le '+formatDateFR(String(p.dp).slice(0,10)):''}${qui}</div>`;
 }
 function financeEstGcl(inv){ const k=String(inv.id); if(financeGclAnnule.has(k))return false; return financeGcl.has(k)||(financeEtiquettes.get(k)||[]).some((e)=>/^\s*(gcl|cgl)\b/i.test(e.n||'')); }
 function financeApporteur(inv){ return financeNormTxt(inv&&inv.apporteur||''); }
