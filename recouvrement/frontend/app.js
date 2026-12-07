@@ -1602,7 +1602,10 @@ function financeRemplaceHtml(inv){
 // (07/12/2026) « Annulées » = décision de l'équipe : carte dans la liste Trello « ANNULATIONS », plus les factures
 // annulées par avoir dans Pennylane (dont les factures refaites) et les avoirs partiels qui laissent un reste dû.
 // Un avoir partiel qui clôture un dossier payé (Once Upon) va dans « Soldées ».
-function financeCarteAnnulations(inv){ return /^\s*annulations?\s*$/i.test(String(financeListesTrello.get(String(inv&&inv.id))||'')); }
+function financeCarteAnnulations(inv){ return /^\s*annulations?\s*$/i.test(String(financeListesTrello.get(String(inv&&inv.id))||''))||financeClotureDossier(inv); }
+// (07/12/2026) Étiquette Trello « clôture dossier » (dossier fermé par avoir après recouvrement, souvent dans
+// RECOUVREMENT ou STAND BY TRESORERIE) : rangée dans « Annulées » comme la liste ANNULATIONS.
+function financeClotureDossier(inv){ return (financeEtiquettes.get(String(inv&&inv.id))||[]).some((e)=>/cl[oô]ture\s+dossier/i.test(e.n||'')); }
 function financeResteDuInv(inv){ return Number(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0))||0; }
 function financeEstAnnulee(inv){ if(!inv||inv.status==='credit_note'||inv.status==='draft')return false; if(financeCarteAnnulations(inv))return true; if(inv.status==='cancelled')return true; return inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1; }
 function financeAnnulationMotif(inv){
@@ -1610,9 +1613,10 @@ function financeAnnulationMotif(inv){
   if(financeCarteAnnulations(inv)){ const r=financeResteDuInv(inv); const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul|cl[oô]ture|rembours|doublon/i.test(n));
     const avoir=['cancelled','partially_cancelled'].includes(inv.status); const payee=!avoir&&(inv.status==='paid'||r<=1);
     // (07/12/2026) Carte dans ANNULATIONS mais facture encore due sans avoir : incohérence à corriger dans Trello / Pennylane.
-    const aVerifier=r>1&&!avoir;
-    const court=`Projet annulé${et?' ('+et+')':''}${r>1?' · reste dû '+fmtCA(r):(payee?' · payée':'')}`;
-    return {type:'projet',aVerifier,court,long:`Projet annulé (liste Trello « ANNULATIONS »${et?`, étiquette « ${financeEscHtml(et)} »`:''})${r>1?` : il reste ${fmtCA(r)} à encaisser, la facture reste suivie dans « À recouvrer ».`:(payee?' : facture payée.':' : rien à encaisser.')}${aVerifier?' <strong style="color:#c2410c">À vérifier : aucun avoir dans Pennylane.</strong> Faire l\'avoir, ou remettre la carte dans la bonne liste si le projet n\'est pas annulé.':''}`}; }
+    const aVerifier=r>1&&!avoir&&inv.internalStatus!=='douteux'&&!(financeEtiquettes.get(String(inv.id))||[]).some((e)=>/douteux/i.test(e.n||'')); // douteux : écriture comptable, pas d'avoir
+    let court=`Projet annulé${et?' ('+et+')':''}${r>1?' · reste dû '+fmtCA(r):(payee?' · payée':'')}`;
+    if(financeClotureDossier(inv)){ court=inv.status==='cancelled'?'Dossier clôturé · recouvrement abandonné':(inv.status==='partially_cancelled'&&r<=1?'Dossier clôturé · payé en partie, solde passé en avoir':(r>1?`Dossier clôturé · reste ${fmtCA(r)} sans avoir`:'Dossier clôturé')); }
+    return {type:'projet',aVerifier,court,long:`${financeClotureDossier(inv)?`${financeEscHtml(court)} (étiquette Trello « clôture dossier »)`:`Projet annulé (liste Trello « ANNULATIONS »${et?`, étiquette « ${financeEscHtml(et)} »`:''})`}${r>1?` : il reste ${fmtCA(r)} à encaisser, la facture reste suivie dans « À recouvrer ».`:(payee?' : facture payée.':' : rien à encaisser.')}${aVerifier?' <strong style="color:#c2410c">À vérifier : aucun avoir dans Pennylane.</strong> Faire l\'avoir, ou remettre la carte dans la bonne liste si le projet n\'est pas annulé.':''}`}; }
   if(inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1)return {type:'partiel',court:`Avoir partiel · reste dû ${fmtCA(financeResteDuInv(inv))}`,long:`Avoir partiel : il reste ${fmtCA(financeResteDuInv(inv))} à encaisser.`};
   if(inv.status!=='cancelled')return null;
   const u=financeLiensTrello.get(String(inv.id));
