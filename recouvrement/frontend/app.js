@@ -553,7 +553,7 @@ const infoTrello=financeFatimaHtml(invC)+(noteTrello?'<div class="finance-detail
 // (25/11/2026) Bloc « À vérifier » retiré (jugé inutile par la compta) : seul le paiement
 // partiel lu dans Trello reste affiché, avec les autres informations Trello.
 const partielHtml=partiel?'<div class="finance-detail-section" style="border-left:3px solid #94a3b8;padding-left:10px"><div class="form-label">Paiement partiel</div><div style="font-size:12px;margin:2px 0">'+financeEscHtml(items[0].raison)+'</div></div>':'';
-return infoTrello+partielHtml+financeGclFicheHtml(invC);
+return infoTrello+(financePaiementPartiel(invC)?'':partielHtml)+financeGclFicheHtml(invC); // (07/12/2026) déjà en tête du bloc Échéances
 }
 async function refreshFinanceInvoices(){
 const [kpis,invoices]=await Promise.all([
@@ -1647,10 +1647,10 @@ function financePaiementPartielFicheHtml(inv){
 <div style="font-weight:700;font-size:13px">Paiement partiel d'après Trello : ${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}</div>
 <div style="font-size:13px;margin-top:2px">Reste attendu : <strong style="color:${coul}">${fmtCA(pp.reste)}</strong>${pp.late?' · en retard':''}</div>
 ${maj?`<div style="font-size:12px;margin-top:4px">Dernière mise à jour : ${maj}</div>`:''}
-<div style="font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text-dim);margin-top:10px">Paiements reçus</div>
+<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent)">Paiements reçus (${hist.length})</summary>
 ${hist.map((h)=>`<div style="display:flex;gap:8px;font-size:12px;padding:2px 0"><span style="min-width:92px">${h.date?formatDateFR(h.date):'Pennylane'}</span><span style="min-width:90px;font-weight:600;color:#15803d">+ ${fmtCA(h.montant)}</span><span style="color:var(--text-dim)">cumul ${fmtCA(h.cumul)} · reste ${fmtCA(h.reste)}</span></div>`).join('')}
-${sit.length?`<div style="font-size:10px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--text-dim);margin-top:10px">Échéancier prévu, situé avec les paiements reçus</div>${sit.map(ligneEch).join('')}`:''}
-<div style="font-size:11px;color:var(--text-muted);margin-top:6px">Le suivi des paiements reçus fait foi ; l'échéancier prévu est gardé pour l'historique. Paiements pas encore rapprochés dans Pennylane.</div>
+</details>
+${sit.length?`<details style="margin-top:4px"><summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent)">Échéancier prévu (${sit.length} échéances, dont ${sit.filter((x)=>x.du<=0.01).length} couverte${sit.filter((x)=>x.du<=0.01).length>1?'s':''})</summary>${sit.map(ligneEch).join('')}<div style="font-size:11px;color:var(--text-muted);margin-top:4px">Gardé pour l'historique, situé avec les paiements reçus.</div></details>`:''}
 </div>`;
 }
 function financeEcheancesResumeHtml(inv){
@@ -1887,7 +1887,7 @@ document.getElementById('modal-body').innerHTML=`
 <div class="finance-detail-section">
 <div class="form-label">Échéances de paiement</div>
 ${financePaiementPartielFicheHtml(inv)}
-<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>
+${financePaiementPartiel(inv)?`<details><summary style="cursor:pointer;font-size:12px;color:var(--text-dim)">Échéances Pennylane (détail modifiable)</summary><div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div></details>`:`<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>`}
 <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
 <div style="display:flex;gap:8px;margin:6px 0 8px;flex-wrap:wrap">
 <input class="form-input" id="finance-installment-label" placeholder="Libellé (optionnel)…" style="max-width:150px">
@@ -1908,7 +1908,7 @@ ${financeFacturesProjetHtml(inv)}
 <div><div class="form-label">Montant HT</div>${fmtCA(Math.abs(Number(inv.amountHt)||0))}</div>
 <div><div class="form-label">Montant TTC</div>${fmtCA(Math.abs(Number(inv.amountTtc)||0))}</div>
 <div><div class="form-label">Restant dû HT</div>${fmtCA(Math.abs(Number(inv.remainingAmountHt)||0))}</div>
-<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong></div>
+<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong>${(()=>{ const pp=financePaiementPartiel(inv); return pp?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">Pennylane · ${fmtCA(pp.reste)} d'après Trello</div>`:''; })()}</div>
 </div>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <button class="btn-secondary" onclick="viewFinanceInvoicePdf('${id}')">📄 Voir le PDF</button>
