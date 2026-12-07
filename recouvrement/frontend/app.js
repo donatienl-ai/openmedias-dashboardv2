@@ -258,7 +258,9 @@ let financeNewInstallmentStatusId=null; // statut choisi dans le formulaire "nou
 // "Toutes" est exclusif — le sélectionner désactive tout le reste, et
 // désélectionner le dernier chip actif retombe automatiquement sur "Toutes"
 // plutôt que de laisser le tableau vide sans filtre visible.
-let financeActiveFilters=new Set(['all']);
+let financeActiveFilters=new Set(['all']); // (07/12/2026) une seule « Étape » à la fois (rangée 1)
+// (07/12/2026) Rangée 2 : « Situation » (une à la fois) + GCL / Alexis (cumulables). Combinées avec l'Étape (ET).
+let financeSituation='toutes'; let financeGrpGcl=false; let financeGrpAlexis=false;
 // Tri du tableau (colonne cliquée + sens) — les en-têtes du tableau n'étaient
 // pas triables ici alors que d'autres tableaux de l'app le sont déjà
 // (.sortable-th), gênant sur un métier de relance où trier par échéance ou
@@ -645,7 +647,7 @@ const remaining=inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remaini
 // Pennylane affiche encore un reste (paiement non rapproché) — 14/10/2026.
 // Douteux : suivis dans l'onglet Douteux, hors encours/DSO/retard sauf quand
 // cet onglet est sélectionné (15/10/2026, demande Lina).
-if(inv.internalStatus==='douteux' && !(filters && filters.has('douteux_manuel')) && !statutsK.includes('douteux_manuel'))return false;
+if(inv.internalStatus==='douteux' && !(filters && filters.has('douteux_manuel')) && financeSituation!=='douteux' && !statutsK.includes('douteux_manuel'))return false;
 return remaining>0 && inv.internalStatus!=='solde' && (!inv.status||!FINANCE_HORS_RECOUVREMENT.includes(inv.status));
 });
 let nbARelancer=0,montantARelancer=0,nbARelancerRetard=0,nbARelancerQuinzaine=0;
@@ -793,10 +795,12 @@ function financeFiltrerParStatut(key){
   const onglet={a_relancer:'all',litige:'litige_manuel',report_projet:'report_projet',pas_de_date_tournage:'pas_de_date_tournage'}[key];
   const cle=onglet||{douteux:'douteux_manuel',solde:'soldees'}[key]; if(!cle)return;
   const inp=document.getElementById('finance-search'); if(inp)inp.value='';
-  financeActiveFilters=new Set([cle]); renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache());
+  financeActiveFilters=new Set(['all']); financeSituation='toutes'; financeGrpGcl=false; financeGrpAlexis=false;
+  if(FINANCE_CLE_SITUATION[cle])financeSituation=FINANCE_CLE_SITUATION[cle]; else financeActiveFilters=new Set([cle]);
+  financeRafraichirVues();
 }
 // (25/11/2026) Clic sur la carte « À relancer » : affiche la liste correspondante.
-function financeAfficherARelancer(){ const inp=document.getElementById('finance-search'); if(inp)inp.value=''; financeActiveFilters=new Set(['a_relancer_onglet']); renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache()); }
+function financeAfficherARelancer(){ const inp=document.getElementById('finance-search'); if(inp)inp.value=''; financeActiveFilters=new Set(['a_relancer_onglet']); financeSituation='toutes'; financeGrpGcl=false; financeGrpAlexis=false; renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache()); }
 function financeChercher(mot){ const inp=document.getElementById('finance-search'); if(!inp)return; inp.value=mot; inp.dispatchEvent(new Event('input',{bubbles:true})); inp.focus(); }
 function renderFinanceKpis(k){
 const wrap=document.getElementById('finance-kpis');
@@ -818,7 +822,7 @@ const nonActionable=(k.montantEnRetard||0)-(k.montantActionable||0);
 // Design 02/11/2026 : comparaisons, taux de retard et douteux n'ont de sens que sur
 // l'ensemble (onglet Toutes, sans recherche) — sur un onglet filtré ils affolaient
 // (« ▲ 2155 % », « 100 % »).
-const vueGlobale=financeActiveFilters.has('all')&&!(document.getElementById('finance-search')?.value||'').trim();
+const vueGlobale=financeVueGlobale();
 const prevBounds=financePreviousPeriodBounds();
 const prevK=prevBounds?computeFinanceKpisFromCache(prevBounds):null;
 const parStatutForSegs={...parStatut,__autre:{count:autreCount,montant:autreMontant}};
@@ -828,7 +832,7 @@ wrap.innerHTML=`
 <div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:var(--accent)"></span>Encours total</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures </div>${(vueGlobale&&k.nbDouteux>0)||k.nbLitige>0?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Douteux : tapez « douteux » dans la recherche · Litige : onglet Litige">hors ${[vueGlobale&&k.nbDouteux>0?`douteux ${fmtCACompact(k.montantDouteux)}`:'',k.nbLitige>0?`litige ${fmtCACompact(k.montantLitige)}`:''].filter(Boolean).join(' · ')}</div>`:''}</div>
 <div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas relancées depuis 7 jours. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>À relancer ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">${k.nbRelancees} relancée${k.nbRelancees>1?'s':''} depuis moins de 7 j · ${fmtCACompact(k.montantRelancees)}</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
 <div class="kpi-card" title="${k.nbFacturesEnRetard} factures en retard, dont ${litC} en litige (${fmtCACompact(litM)}) et ${rpC} en report projet (${fmtCACompact(rpM)}). Hors soldées, annulées, douteux."><div class="kpi-eyebrow"><span class="dot" style="background:var(--gold)"></span>Taux de retard ⓘ</div><div class="kpi-val" style="color:var(--gold)">${vueGlobale?k.tauxDeRetard+'%':'—'}</div><div class="kpi-lbl">${vueGlobale?'':'Onglet À recouvrer uniquement · '}${k.nbFacturesEnRetard} factures en retard</div></div>
-<div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:#14b8a6"></span>DSO</div><div class="kpi-val" style="color:#14b8a6">${(k.dso!=null&&financeActiveFilters.has('all')&&!(document.getElementById('finance-search')?.value||'').trim())?k.dso+'j':'—'}</div><div class="kpi-lbl">${(financeActiveFilters.has('all')&&!(document.getElementById('finance-search')?.value||'').trim())?'':'Calculé sur l\'onglet Toutes uniquement · '}Délai moyen de paiement (${(financePeriodFrom||financePeriodTo)?`période sélectionnée, ${k.periodJours}j`:`${k.periodJours}j glissants`})</div></div>
+<div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:#14b8a6"></span>DSO</div><div class="kpi-val" style="color:#14b8a6">${(k.dso!=null&&financeVueGlobale())?k.dso+'j':'—'}</div><div class="kpi-lbl">${financeVueGlobale()?'':'Calculé sur l\'onglet Toutes uniquement · '}Délai moyen de paiement (${(financePeriodFrom||financePeriodTo)?`période sélectionnée, ${k.periodJours}j`:`${k.periodJours}j glissants`})</div></div>
 <div class="kpi-card" style="grid-column:1/-1">
 <div class="kpi-eyebrow"><span class="dot" style="background:var(--text-muted)"></span>Répartition de l'encours</div>
 <div class="finance-statut-bar-row">
@@ -962,7 +966,7 @@ if(key==='report_projet')return inv.internalStatus==='report_projet';
 // l'échéancier Pennylane corrigé par Trello (parts payées, acomptes) ; les reports projet ont leur onglet.
 if(key==='late')return financeEnRetardARelancer(inv);
 // (25/11/2026) À venir : pas en retard ET aucune échéance dans la quinzaine de travail ; + « Pas de date de tournage ».
-if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))||inv.internalStatus==='pas_de_date_tournage'||financePromesseApresQuinzaine(inv));
+if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))); // (07/12/2026) « Pas de date de tournage » = en pause : plus dans À venir
 if(key==='a_relancer_onglet')return financeEstARelancer(inv); // (05/11/2026)
 if(key==='relancee')return financeEstRelancee(inv); // (05/11/2026)
 if(key==='soldees')return inv.internalStatus==='solde'||inv.status==='paid'; // (04/11/2026)
@@ -974,23 +978,59 @@ return true;
 }
 // Test contre l'ENSEMBLE des chips actuellement sélectionnés (multi-sélection) —
 // une facture matche dès qu'elle correspond à au moins un chip actif.
-function financeMatchesFilters(inv,filters){
-if(!filters||filters.has('all'))return true;
-for(const key of filters){ if(financeMatchesFilterKey(inv,key))return true; }
-return false;
+// ── Étape / Situation (07/12/2026) ─────────────────────────────────────────────
+// Mêmes statuts et mêmes calculs qu'avant, rangés en deux niveaux :
+//  · Étape (automatique) : À venir, À relancer, Relancé (+ Soldée, Annulée, Avoir) ;
+//  · Situation : Promesse de paiement, ou une pause (Report projet, Pas de date de tournage,
+//    Litige, Douteux). En pause, la facture n'a plus d'étape (hors À relancer / À venir / retard).
+const FINANCE_PAUSES=['report','pdt','litige','douteux'];
+const FINANCE_SITUATIONS=[['promesse','Promesse de paiement','promesse'],['report','Report projet','report_projet'],['pdt','Pas de date de tournage','pas_de_date_tournage'],['litige','Litige','litige_manuel'],['douteux','Douteux','douteux_manuel']];
+function financeSituationDe(inv){
+  const st=inv.internalStatus;
+  if(st==='litige')return 'litige'; if(st==='douteux')return 'douteux';
+  if(st==='report_projet')return 'report'; if(st==='pas_de_date_tournage')return 'pdt';
+  if(st==='solde'||inv.status==='paid')return null;
+  return financeEnPromesse(inv)?'promesse':null;
 }
-// (04/11/2026, Lina) Les onglets s'additionnent, « À recouvrer » compris ; plus aucun onglet → À recouvrer.
+function financeEnPause(inv){ return FINANCE_PAUSES.includes(financeSituationDe(inv)); }
+function financeEtapeDe(inv){
+  if(inv.internalStatus==='solde'||inv.status==='paid')return 'solde';
+  if(inv.status==='cancelled'||inv.status==='partially_cancelled')return 'annule';
+  if(inv.status==='credit_note')return 'avoir';
+  if(financeEnPause(inv))return null;
+  if(financeEstRelancee(inv))return 'relance';
+  if(financeEstARelancer(inv))return 'a_relancer';
+  return financeEstARecouvrer(inv)?'a_venir':null;
+}
+function financeMatchesSituation(inv,sit){ sit=sit||financeSituation; if(sit==='toutes')return true; const x=financeSituationDe(inv); return sit==='aucune'?!x:x===sit; }
+function financeMatchesGroupes(inv,g,a){ if(g===undefined)g=financeGrpGcl; if(a===undefined)a=financeGrpAlexis; return (!g||financeEstGcl(inv))&&(!a||financeApporteur(inv)==='alexis'); }
+// « À recouvrer » exclut litiges et douteux de l'encours ; quand on choisit la situation Litige ou
+// Douteux, on les montre quand même (sinon la vue serait toujours vide).
+function financeMatchesEtape(inv,key,sit){
+  sit=sit||financeSituation;
+  if(key==='tout')return true;
+  if(key==='all')return financeEstARecouvrer(inv)||((sit==='litige'||sit==='douteux')&&financeResteOuvert(inv)&&inv.internalStatus!=='solde'&&(!inv.status||!FINANCE_HORS_RECOUVREMENT.includes(inv.status)));
+  return financeMatchesFilterKey(inv,key);
+}
+function financeVueGlobale(){ return financeActiveFilters.has('all')&&financeSituation==='toutes'&&!financeGrpGcl&&!financeGrpAlexis&&!(document.getElementById('finance-search')?.value||'').trim(); }
+function financeMatchesFilters(inv,filters){
+const glob=!filters||filters===financeActiveFilters;
+if(filters&&!filters.has('all')&&!filters.has('tout')){ let ok=false; for(const key of filters){ if(financeMatchesFilterKey(inv,key)){ ok=true; break; } } if(!ok)return false; }
+return glob?(financeMatchesSituation(inv)&&financeMatchesGroupes(inv)):true;
+}
+// (07/12/2026) Rangée Étape : une seule à la fois. Les anciennes clés de situation (Litige, Report projet…)
+// et GCL / Alexis, encore utilisées par les clics sur les indicateurs, passent par la rangée Situation.
+const FINANCE_CLE_SITUATION={litige_manuel:'litige',report_projet:'report',pas_de_date_tournage:'pdt',douteux_manuel:'douteux',promesse:'promesse'};
+function financeRafraichirVues(){ renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache()); }
 function setFinanceFilter(key){
 if(!key)return;
-{
-if(financeActiveFilters.has(key))financeActiveFilters.delete(key);
-else financeActiveFilters.add(key);
-if(!financeActiveFilters.size)financeActiveFilters.add('all');
+if(FINANCE_CLE_SITUATION[key]){ const x=FINANCE_CLE_SITUATION[key]; financeSituation=financeSituation===x?'toutes':x; }
+else if(key==='gcl')financeGrpGcl=!financeGrpGcl;
+else if(key==='alexis')financeGrpAlexis=!financeGrpAlexis;
+else financeActiveFilters=new Set([key]);
+financeRafraichirVues();
 }
-renderFinanceTabs();
-renderFinanceInvoices();
-renderFinanceKpis(computeFinanceKpisFromCache());
-}
+function setFinanceSituation(x){ financeSituation=x||'toutes'; financeRafraichirVues(); }
 // Barre d'onglets avec compteur en direct depuis le cache local — le compteur
 // "Toutes" sert aussi de repère rapide pour vérifier que la dernière synchro
 // a bien ramené le nombre de factures attendu (à comparer avec le total
@@ -1010,25 +1050,47 @@ for(const k of ['pas_de_date_tournage','gcl','promesse','alexis'])counts[k]=list
 counts.soldees=list.filter((i)=>financeMatchesFilterKey(i,'soldees')).length;
 counts.a_relancer_onglet=list.filter((i)=>financeMatchesFilterKey(i,'a_relancer_onglet')).length;
 counts.relancee=list.filter((i)=>financeMatchesFilterKey(i,'relancee')).length;
-const chip=(key,label,title)=>{
-const active=financeActiveFilters.has(key);
-const c=FINANCE_TAB_COLOR[key]||FINANCE_TAB_COLOR.all;
+const etapeCle=[...financeActiveFilters][0]||'all';
+const nEt=(k)=>list.filter((i)=>financeMatchesEtape(i,k)&&financeMatchesSituation(i)&&financeMatchesGroupes(i)).length;
+const nSit=(x)=>list.filter((i)=>financeMatchesEtape(i,etapeCle,x)&&financeMatchesSituation(i,x)&&financeMatchesGroupes(i)).length;
+const nGrp=(g,a)=>list.filter((i)=>financeMatchesEtape(i,etapeCle)&&financeMatchesSituation(i)&&financeMatchesGroupes(i,g,a)).length;
+const bouton=(active,colKey,onclick,label,n,title,pressed)=>{
+const c=FINANCE_TAB_COLOR[colKey]||FINANCE_TAB_COLOR.all;
 const style=active?` style="background:${c.bg};color:${c.fg}"`:'';
 const countStyle=active?` style="background:${c.fg};color:#fff"`:'';
-return `<button type="button" class="finance-tab ${active?'active':''}"${style} onclick="setFinanceFilter('${key}')"${title?` title="${title}"`:''}>${label} <span class="finance-tab-count"${countStyle}>${counts[key]}</span></button>`;
+return `<button type="button" class="finance-tab ${active?'active':''}"${style} onclick="${onclick}"${title?` title="${title}"`:''}${pressed!=null?` aria-pressed="${pressed}"`:''}>${label} <span class="finance-tab-count"${countStyle}>${n}</span></button>`;
 };
+const et=(k,l,t)=>bouton(etapeCle===k,k==='tout'?'all':k,`setFinanceFilter('${k}')`,l,nEt(k),t);
+const sit=(x,l,colKey,t)=>bouton(financeSituation===x,colKey,`setFinanceSituation('${x}')`,l,nSit(x),t);
+const titreRangee=(t,sous)=>`<div style="width:118px;flex-shrink:0;padding-left:6px"><div style="font-size:9px;letter-spacing:1.4px;text-transform:uppercase;font-weight:700;color:var(--text-dim)">${t}</div><div style="font-size:10px;color:var(--text-muted)">${sous}</div></div>`;
+const rangee='display:flex;align-items:center;gap:4px;flex-wrap:wrap;width:100%';
 wrap.innerHTML=`
-${chip('all','À recouvrer','Factures avec un reste dû (hors douteux). Soldées, annulées, douteux… : tapez leur statut dans la recherche.')}
-${chip('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas relancées depuis 7 jours. Hors report projet, pas de date de tournage, litige, douteux. Un acompte échu non payé compte comme un retard.`)}
-${chip('upcoming','À venir','Prochaine échéance après la quinzaine de travail, promesses de paiement datées après la quinzaine, et dossiers « Pas de date de tournage »')}
-${chip('late','En retard')}
-${chip('litige_manuel','Litige')}
-${chip('report_projet','Report projet')}
-${chip('pas_de_date_tournage','Pas de date de tournage','Dossiers suivis en direct par la compta : le client paiera une fois le tournage passé')}
-${chip('gcl','GCL','Prélèvement GoCardless (étiquette GCL dans Trello) ou échéancier Rubypayeur : factures pas encore soldées, avec l\'avancement des échéances')}
-${chip('promesse','Promesse de paiement','Factures non soldées avec une promesse de paiement ou un avis de virement reçu dans Trello. Elles y restent jusqu\'à « Soldée le … » ou « virement reçu ». Badge rouge : date promise dépassée.')}
-${chip('alexis','Alexis','Clients apportés par Alexis : toutes leurs factures, soldées comprises')}
-${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>financeActiveFilters.has(k)).map(([k,l])=>chip(k,l+' ✕','Cliquer pour retirer')).join('')}<select class="finance-tab" title="Ajouter une vue" onchange="financeAjouterFiltre(this.value);this.value=''" style="cursor:pointer;width:auto;max-width:130px;flex:0 0 auto"><option value="">Plus ▾</option>${[['relancee','Relancé'],['soldees','Soldées'],['cancelled','Annulées'],['douteux_manuel','Douteux'],['credit_note','Avoirs'],['partially_paid','Partiellement réglées']].filter(([k])=>!financeActiveFilters.has(k)).map(([k,l])=>`<option value="${k}">${l}</option>`).join('')}</select>${(financeActiveFilters.size>1||!financeActiveFilters.has('all'))?`<button type="button" class="finance-tab" style="opacity:.7" onclick="financeReinitFiltres()" title="Revenir à « À recouvrer » seul">Réinitialiser</button>`:''}
+<div style="${rangee}">${titreRangee('Étape','automatique')}
+${et('tout','Tout','Toutes les factures, soldées, annulées et avoirs compris')}
+${et('all','À recouvrer','Factures avec un reste dû (hors litige et douteux, comptés à part)')}
+${et('upcoming','À venir','Prochaine échéance après la quinzaine de travail (et promesses datées après la quinzaine)')}
+${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas relancées depuis 7 jours. Hors factures en pause.`)}
+${et('relancee','Relancé','Relancées il y a moins de 7 jours (hors factures en pause)')}
+${et('late','En retard','Échéance dépassée, hors factures en pause')}
+${et('partially_paid','Partiellement réglées')}
+${et('soldees','Soldées')}
+${et('cancelled','Annulées')}
+${et('credit_note','Avoirs')}
+</div>
+<div style="height:1px;background:var(--border-soft);width:100%;margin:2px 0"></div>
+<div style="${rangee}">${titreRangee('Situation','Trello ou choix manuel')}
+${sit('toutes','Toutes','all')}
+${sit('aucune','Aucune','all','Factures sans situation particulière')}
+${sit('promesse','Promesse de paiement','promesse','Promesse de paiement ou avis de virement reçu dans Trello, tant qu\'elle est d\'actualité. Ne met pas la facture en pause.')}
+${sit('report','Report projet','report_projet','En pause : hors À relancer / À venir / retard, compté dans l\'encours')}
+${sit('pdt','Pas de date de tournage','pas_de_date_tournage','En pause : hors À relancer / À venir / retard, compté dans l\'encours')}
+${sit('litige','Litige','litige_manuel','En pause, hors encours total')}
+${sit('douteux','Douteux','douteux_manuel','En pause, hors encours total')}
+<span style="width:1px;align-self:stretch;background:var(--border);margin:4px 6px"></span>
+${bouton(financeGrpGcl,'gcl','setFinanceFilter(\'gcl\')','GCL',nGrp(true,financeGrpAlexis),'Prélèvement GoCardless (étiquette GCL) ou échéancier Rubypayeur. Se cumule avec le reste.',financeGrpGcl)}
+${bouton(financeGrpAlexis,'alexis','setFinanceFilter(\'alexis\')','Alexis',nGrp(financeGrpGcl,true),'Clients apportés par Alexis. Se cumule avec le reste.',financeGrpAlexis)}
+${(etapeCle!=='all'||financeSituation!=='toutes'||financeGrpGcl||financeGrpAlexis)?`<button type="button" class="finance-tab" style="opacity:.7;margin-left:auto" onclick="financeReinitFiltres()" title="Revenir à « À recouvrer », toutes situations">Réinitialiser</button>`:''}
+</div>
 `;
 { const inp=document.getElementById('finance-search'); if(inp&&!document.getElementById('finance-search-suggestions')){ const dl=document.createElement('datalist'); dl.id='finance-search-suggestions'; dl.innerHTML=['soldée','annulée','douteux','litige','report projet','pas de date de tournage','gcl','alexis','partiel','avoir','à venir','en retard','1/2 payé','1/4 payé','upsell à régler'].map((m)=>`<option value="${m}">`).join(''); document.body.appendChild(dl); inp.setAttribute('list',dl.id); inp.type='search'; } }
 }
@@ -1063,9 +1125,9 @@ function financeStatutsPourRecherche(qn){
   return FINANCE_STATUTS_RECHERCHABLES.filter(s=>s.mots.some(m=>m.startsWith(qn))).map(s=>s.key);
 }
 // Onglets actifs (OU) : « À recouvrer » = factures avec un reste dû, hors douteux/litige.
-function financeMatchesOnglets(inv){ for(const k of financeActiveFilters){ if(k==='all'?financeEstARecouvrer(inv):financeMatchesFilterKey(inv,k))return true; } return false; }
-function financeAjouterFiltre(key){ if(key&&!financeActiveFilters.has(key))setFinanceFilter(key); }
-function financeReinitFiltres(){ financeActiveFilters=new Set(['all']); const inp=document.getElementById('finance-search'); if(inp)inp.value=''; renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache()); }
+function financeMatchesOnglets(inv){ let ok=false; for(const k of financeActiveFilters){ if(financeMatchesEtape(inv,k)){ ok=true; break; } } return ok&&financeMatchesSituation(inv)&&financeMatchesGroupes(inv); }
+function financeAjouterFiltre(key){ if(key)setFinanceFilter(key); }
+function financeReinitFiltres(){ financeActiveFilters=new Set(['all']); financeSituation='toutes'; financeGrpGcl=false; financeGrpAlexis=false; const inp=document.getElementById('finance-search'); if(inp)inp.value=''; renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache()); }
 function currentFilteredFinanceInvoices(){
   const qn=financeNormTxt(document.getElementById('finance-search')?.value||'');
   const statutsQ=financeStatutsPourRecherche(qn);
@@ -1120,14 +1182,14 @@ return 0;
 });
 }
 else list=financeTriParEcheance(list); // (07/12/2026) ordre par défaut : échéance du jour, retards, puis prochaines échéances
-const statutOptionsHtml=(inv)=>(meta.financeInternalStatuses||[]).map(s=>`<option value="${s}" ${s===inv.internalStatus?'selected':''}>${FINANCE_STATUS_LABEL[s]||s}</option>`).join('');
 wrap.innerHTML=`<table>
-<thead><tr><th>Facture</th><th>Entreprise</th><th>Contact</th><th>Statut</th><th class="sortable-th" onclick="setFinanceSort('deadline')" title="Un point par échéance : vert réglée, rouge en retard, orange partielle, gris à venir. Détail et modification de la date dans la fiche.">Échéances${financeSortArrow('deadline')}</th><th class="sortable-th" onclick="setFinanceSort('retard')">Retard${financeSortArrow('retard')}</th><th class="sortable-th" onclick="setFinanceSort('montant')" title="Ce qu'il reste à payer sur la facture (le montant total est dans la fiche)">Reste dû TTC${financeSortArrow('montant')}</th></tr></thead>
+<thead><tr><th>Facture</th><th>Entreprise</th><th>Contact</th><th>Étape</th><th>Situation</th><th class="sortable-th" onclick="setFinanceSort('deadline')" title="Un point par échéance : vert réglée, rouge en retard, orange partielle, gris à venir. Détail et modification de la date dans la fiche.">Échéances${financeSortArrow('deadline')}</th><th class="sortable-th" onclick="setFinanceSort('retard')">Retard${financeSortArrow('retard')}</th><th class="sortable-th" onclick="setFinanceSort('montant')" title="Ce qu'il reste à payer sur la facture (le montant total est dans la fiche)">Reste dû TTC${financeSortArrow('montant')}</th></tr></thead>
 <tbody>${list.map(inv=>`<tr class="finance-invoice-row" onclick="financeRowClick(event,'${inv.id}')">
 <td><button type="button" class="finance-invoice-link" onclick="openFinanceInvoiceDetail('${inv.id}')">${inv.invoiceNumber||inv.id}</button>${financeLienTrelloHtml(inv)}${financeEmissionDateHtml(inv)}${financeEtiquettesInfoHtml(inv)}</td>
-<td>${inv.customerName||'—'}</td>
+<td>${inv.customerName||'—'}${financeBadgesGroupeHtml(inv)}</td>
 <td>${financeContactHtml(inv)}</td>
-<td><select class="form-select finance-inline-select" style="color:${FINANCE_STATUS_COLOR[inv.internalStatus]||'inherit'};min-width:120px" onchange="patchFinanceInvoice('${inv.id}',{internalStatus:this.value})">${statutOptionsHtml(inv)}</select>${financePromesseHtml(inv)}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
+<td>${financeEtapeBadgeHtml(inv)}${financeDerniereRelanceHtml(inv)}${financeDernierCommentaireHtml(inv)}</td>
+<td>${financeSituationSelectHtml(inv)}${financePromesseHtml(inv)}</td>
 <td>${financeEcheancesResumeHtml(inv)}</td>
 <td>${financeRetardBarHtml(inv)}</td>
 <td style="font-weight:600;color:var(--accent)">${fmtCA(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:inv.remainingAmount)}${financeExclusEncoursBadge(inv)}</td>
@@ -1139,6 +1201,23 @@ wrap.innerHTML=`<table>
 // select de statut, pastilles d'échéance, bouton "+") gardent leur propre
 // action et ne doivent PAS en plus ouvrir la fiche — d'où ce garde-fou sur
 // l'élément cliqué plutôt qu'un stopPropagation sur chacun d'eux.
+// (07/12/2026) Colonnes Étape (automatique) et Situation (menu : même enregistrement du statut qu'avant).
+const FINANCE_ETAPE_AFF={a_venir:['À venir','#475569','#F1F5F9'],a_relancer:['À relancer','#b45309','var(--gold-dim)'],relance:['Relancé','var(--accent)','var(--accent-dim)'],solde:['Soldée','#15803d','var(--green-dim)'],annule:['Annulée','var(--text-dim)','var(--surface2)'],avoir:['Avoir','var(--text-dim)','var(--surface2)']};
+function financeEtapeBadgeHtml(inv){
+  const e=financeEtapeDe(inv);
+  if(!e)return `<span style="font-size:12px;color:var(--text-muted);font-style:italic" title="Situation en pause : hors À relancer, À venir et retard">En pause</span>`;
+  const a=FINANCE_ETAPE_AFF[e]; return `<span style="display:inline-block;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:700;color:${a[1]};background:${a[2]};white-space:nowrap">${a[0]}</span>`;
+}
+function financeSituationSelectHtml(inv){
+  const x=financeSituationDe(inv);
+  const val={promesse:'promesse_paiement',report:'report_projet',pdt:'pas_de_date_tournage',litige:'litige',douteux:'douteux'}[x]||(inv.internalStatus==='solde'?'solde':'a_relancer');
+  const opts=[['a_relancer','Aucune'],['promesse_paiement','Promesse de paiement'],['report_projet','Report projet'],['pas_de_date_tournage','Pas de date de tournage'],['litige','Litige'],['douteux','Douteux'],['solde','Soldée']];
+  return `<select class="form-select finance-inline-select" style="color:${val==='a_relancer'?'var(--text-dim)':(FINANCE_STATUS_COLOR[val]||'inherit')};min-width:120px" title="« Aucune » : la facture suit son étape automatiquement" onchange="patchFinanceInvoice('${inv.id}',{internalStatus:this.value})">${opts.map(([v,l])=>`<option value="${v}" ${v===val?'selected':''}>${l}</option>`).join('')}</select>`;
+}
+function financeBadgesGroupeHtml(inv){
+  const b=[]; if(financeEstGcl(inv))b.push(['GCL','#0284c7','rgba(14,165,233,0.12)']); if(financeApporteur(inv)==='alexis')b.push(['Alexis','#0d9488','rgba(20,184,166,0.12)']);
+  return b.map(([l,c,bg])=>` <span style="font-size:10px;font-weight:700;padding:2px 6px;border-radius:6px;color:${c};background:${bg};white-space:nowrap">${l}</span>`).join('');
+}
 function financeRowClick(event,invId){
 if(event.target.closest('button,select,input,a,label'))return;
 openFinanceInvoiceDetail(invId);
@@ -1205,7 +1284,7 @@ function financeDansListeARelancer(inv){ if(financePromesseApresQuinzaine(inv))r
 function financeEstARelancer(inv){ return financeDansListeARelancer(inv)&&(!financeRelanceRecente(inv)||financePromesseDansQuinzaine(inv))&&(inv.internalStatus!=='promesse_paiement'||financePromesseDansQuinzaine(inv)); } // (07/12/2026) promesse d'actualité : seulement dans « Promesse », sauf date promise dans la quinzaine (règle compta du 01/12)
 // Onglet « Relancé » (05/11/2026, Lina) : toute facture à recouvrer relancée il y a moins de 7 jours,
 // quel que soit son statut (report projet, pas encore échue…).
-function financeEstRelancee(inv){ return financeEstARecouvrer(inv)&&inv.internalStatus!=='report_projet'&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
+function financeEstRelancee(inv){ return financeEstARecouvrer(inv)&&inv.internalStatus!=='report_projet'&&inv.internalStatus!=='pas_de_date_tournage'&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
 function financeDerniereRelanceHtml(inv){ const d=financeDerniereRelance(inv); if(!d)return ''; if(d.promesse&&financePromesseActive(inv))return ''; /* (07/12/2026) déjà affichée par financePromesseHtml */ return `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${d.promesse?'Promesse':'Relancé'} le ${formatDateFR(String(d.date).slice(0,10))}${d.promesse&&d.dp?' (paiement annoncé le '+formatDateFR(String(d.dp))+')':''}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.a?' · '+financeEscHtml(d.a):''}</div>`; }
 // Dernier commentaire utile de la carte Trello, avec son auteur (05/11/2026, Lina) — sauf si c'est la relance déjà affichée.
 function financeDernierCommentaireHtml(inv){ const c=financeCommentairesFatima(inv)[0]; if(!c||!c.date)return ''; const d=financeDerniereRelance(inv); if(d&&d.date===c.date)return ''; const t=String(c.texte||''); return `<div title="${financeEscHtml(t)}" style="font-size:11px;color:var(--text-muted);margin-top:2px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Dernier com. ${formatDateFR(String(c.date).slice(0,10)).slice(0,5)} · ${financeEscHtml(c.a||'Trello')} : ${financeEscHtml(t)}</div>`; }
@@ -1299,9 +1378,9 @@ function financeRangPromesse(inv,dateCom){
 }
 function financePromesseTenue(inv,dateCom){ const r=financeRangPromesse(inv,dateCom); return !!(r&&r.tenue); }
 // (07/12/2026) Litiges (stand-by Forbes) et douteux (procédures) : jamais dans « Promesse de paiement ».
-const FINANCE_HORS_PROMESSE=['litige','douteux','report_projet']; // report projet aussi ; « Pas de date de tournage » reste dans le filtre
+const FINANCE_HORS_PROMESSE=['litige','douteux','report_projet','pas_de_date_tournage']; // (07/12/2026) pauses : la pause l'emporte sur la promesse // report projet aussi ; « Pas de date de tournage » reste dans le filtre
 // Promesse « courante » : la dernière, pas encore tenue (sert aussi au badge « Promesse non tenue »).
-function financePromesseCourante(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; return p; }
+function financePromesseCourante(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; if(inv.statutManuelLe&&inv._statutOrigine!=='promesse_paiement'&&String(inv.statutManuelLe)>String(p.date))return null; /* situation changée à la main après la promesse */ return p; }
 // (07/12/2026) Promesse « d'actualité » : avis de virement reçu (jusqu'à « Soldée le » / « virement reçu »),
 // promesse datée tant que la date n'est pas passée, promesse sans date pendant 7 jours. Au-delà,
 // elle sort du statut et du filtre « Promesse de paiement » ; la facture reprend son suivi normal.

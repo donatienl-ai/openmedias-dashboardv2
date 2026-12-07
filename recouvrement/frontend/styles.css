@@ -865,8 +865,9 @@ td { padding: 10px 14px; font-size: 13px; }
    (Téléphone, Montant HT — déjà visible en TTC) plutôt que de forcer un
    scroll horizontal permanent sur le tableau. */
 @media (max-width: 900px) {
-  #finance-invoices-table th:nth-child(5), #finance-invoices-table td:nth-child(5),
-  #finance-invoices-table th:nth-child(8), #finance-invoices-table td:nth-child(8) { display: none; }
+  /* (07/12/2026) colonnes : Facture, Entreprise, Contact, Étape, Situation, Échéances, Retard, Reste dû */
+  #finance-invoices-table th:nth-child(3), #finance-invoices-table td:nth-child(3),
+  #finance-invoices-table th:nth-child(6), #finance-invoices-table td:nth-child(6) { display: none; }
 }
 
 /* Filtre de période (Tout/Semaine/Mois/Année) sur la date d'échéance, avec
