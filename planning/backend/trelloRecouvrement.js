@@ -52,7 +52,7 @@ function estVirementRecu(texte, resteDu) {
   const s = String(texte || '').replace(RE_AVIS_VIREMENT, ' ').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' $1 DATE');
   if (!/\bvirement\s+(de\s+[\d\s.,\u00a0\u202f]+\s?€\s+)?(bien\s+)?re[çc]u\b/i.test(s)) return false;
   if (/\b(pas|aucun|non|jamais|attend\w*|en attente)\b[^.\n]{0,25}virement|virement\s+(n['’]?\s?a\s+)?(toujours\s+)?(pas|non)\b|\b\d+\s*\/\s*\d+\b|acompte|[ée]ch[ée]ance|partiel|\?/i.test(s)) return false;
-  const m = s.match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i);
+  const m = s.match(/((?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i);
   if (m && resteDu != null) { const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); if (v > 0 && v < resteDu - 1) return false; }
   return true;
 }
@@ -614,7 +614,7 @@ function construireRapportComplet(db) {
     && !/\bn['’]?\s?(est|a|ont)\s+(toujours\s+)?pas|pas\s+(encore\s+)?(r[ée]gl|pay|re[çc]u)|pourquoi|toujours pas|\b(demand|relanc|attend|en attente|pr[ée]vu|promet|promesse|va\s+(payer|r[ée]gler|faire|envoyer))/i.test(t)
     && !/^\[Pièce jointe « [^»]*(facture|avoir|devis|bdc|bon de commande)/i.test(t);
   const montantDans = (t) => {
-    const m = String(t).match(/(\d{1,3}(?:[ .  ]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i);
+    const m = String(t).match(/((?:\d{1,3}(?:[ .  ]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i);
     return m ? Number(m[1].replace(/[ .  ]/g, '').replace(',', '.')) : null;
   };
   const eur = (n) => `${Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} €`;
@@ -935,7 +935,7 @@ function construireRapportComplet(db) {
     // « virement reçu » solde l'échéance en cours, pas la facture — sauf si le montant écrit couvre le reste dû.
     let nbEchF = 0; if (echeancesLib) { try { nbEchF = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEchF = 0; } }
     const multiEch = nbEchF >= 2 || entrees.some(({ carte }) => !carte.closed && ((carte.idLabels || []).some((idl) => RE_ETIQUETTE_GCL.test(String(etiquettes.get(idl) || ''))) || (tousComms.get(carte.id) || []).some((c) => estEcheancierRubypayeur(c.texte))));
-    const couvreLeReste = (t) => { const m = String(t || '').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i); if (!m) return false; const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); return v >= reste - 1; };
+    const couvreLeReste = (t) => { const m = String(t || '').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/((?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i); if (!m) return false; const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); return v >= reste - 1; };
     if (f.status === 'cancelled') { statut = 'solde'; resteReel = 0; notes.push('Annulée dans Pennylane → Soldée'); }
     for (const { carte } of entrees) {
       if (carte.closed) continue;
@@ -1046,7 +1046,7 @@ function construireRapportComplet(db) {
             const j = new Date(c.date).getTime(); if (ps.some((p) => Math.abs(new Date(p.date + 'T12:00:00Z').getTime() - j) <= 7 * 86400000)) continue;
             // (07/12/2026, F1111 Richard Avocat) montant écrit dans le commentaire : un virement plus petit que
             // l'échéance est un paiement partiel, il ne la solde pas (le reste dû vient de Pennylane).
-            const mm = String(c.texte).replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i);
+            const mm = String(c.texte).replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/((?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i);
             const montant = mm ? Number(mm[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')) : null;
             vs.push({ date: c.date.slice(0, 10), montant: montant > 0 ? montant : null, texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
           } }
