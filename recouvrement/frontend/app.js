@@ -1589,6 +1589,14 @@ function financeNotesPilulesHtml(txt){
 function financeAcomptesAuto(inv){ const ac=(!(inv.installments||[]).length&&inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]; return inv.status==='cancelled'?ac.map((a)=>({...a,etat:'annulee',regle:0,resteAPayer:0})):ac; }
 // (07/12/2026) Pourquoi une facture est annulée, d'après Trello : refaite (une autre facture de la même carte,
 // émise ensuite, la remplace), projet annulé (étiquette « annulation »), sinon simple avoir.
+// (07/12/2026) Facture refaite : sur la NOUVELLE facture, rappel de la ou des factures annulées qu'elle remplace.
+function financeRemplaceHtml(inv){
+  if(!inv||['cancelled','draft','credit_note'].includes(inv.status))return '';
+  const u=financeLiensTrello.get(String(inv.id)); if(!u)return '';
+  const anc=financeInvoicesCache.filter((i)=>String(i.id)!==String(inv.id)&&i.status==='cancelled'&&financeLiensTrello.get(String(i.id))===u&&String(i.dateEmission||'')<=String(inv.dateEmission||''));
+  if(!anc.length)return '';
+  return `<div style="font-size:12px;color:var(--text-dim);margin:2px 0 8px">Remplace ${anc.map((i)=>`<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber)}</a>`).join(', ')} (annulée${anc.length>1?'s':''} par avoir)</div>`;
+}
 function financeAnnulationMotif(inv){
   if(!inv||inv.status!=='cancelled')return null;
   const u=financeLiensTrello.get(String(inv.id));
@@ -1909,6 +1917,7 @@ document.getElementById('modal-body').innerHTML=`
 <div class="finance-detail-section">
 <div class="form-label">Échéances de paiement</div>
 ${(()=>{ const m=financeAnnulationMotif(inv); return m?`<div style="border:1px solid var(--border);border-left:3px solid #9ca3af;border-radius:10px;padding:10px 12px;margin:6px 0 10px;background:var(--surface2);font-size:13px">${m.long}</div>`:''; })()}
+${financeRemplaceHtml(inv)}
 ${financePaiementPartielFicheHtml(inv)}
 ${financePaiementPartiel(inv)?`<details><summary style="cursor:pointer;font-size:12px;color:var(--text-dim)">Échéances Pennylane (détail modifiable)</summary><div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div></details>`:`<div id="finance-installments-list">${financeInstallmentsListHtml(id,installments,inv)}</div>`}
 <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;color:var(--accent)">+ Ajouter l'échéance ${financeProchainNumeroEcheance(inv,installments)}</summary>
