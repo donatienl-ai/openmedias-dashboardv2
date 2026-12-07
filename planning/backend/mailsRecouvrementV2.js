@@ -304,12 +304,13 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     return titreBloc(COUL.auj, 'À encaisser aujourd’hui', l.length, somme(l), `échéance ce ${JOURS[jourSemaine(jour)]} ${dateFr(jour)}`)
       + (l.length ? l.slice(0, MAX_LIGNES).map((f) => ligneFacture(f, 'échéance aujourd’hui', COUL.auj, enRetard.has(f.clientId) && enRetard.get(f.clientId) !== f.numero ? badge('#fee2e2', '#b91c1c', `client en retard (${esc(enRetard.get(f.clientId))})`) : '')).join('') + plus(l, 'à encaisser') : vide('Aucune échéance aujourd’hui.'));
   }
-  function blocRetard(cl) {
+  function blocRetard(cl, jour) {
     const l = cl.filter((f) => f.categorie === 'retard').map((f) => ({ ...f, montant: f.reste })).sort((a, b) => b.joursRetard - a.joursRetard || b.montant - a.montant);
-    const recent = (f) => f.derniereRelance && (Date.now() - new Date(f.derniereRelance).getTime()) < 7 * 86400000;
+    const debutQ = periodes(jour).quinzaine.debut; // (07/12/2026) relancée depuis le début de la quinzaine
+    const recent = (f) => f.derniereRelance && String(f.derniereRelance).slice(0, 10) >= debutQ;
     const nb = l.filter((f) => f.promesse || recent(f)).length;
     const tag = (f) => (f.promesse ? badge('#dcfce7', '#15803d', f.datePromesse ? `promesse ${dateFr(f.datePromesse)}` : 'promesse') : recent(f) ? badge('#e0e7ff', '#3730a3', `relancée ${dateFr(String(f.derniereRelance).slice(0, 10))}`) : '');
-    return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} depuis moins de 7 jours ou en promesse`)
+    return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} dans la quinzaine ou en promesse`)
       + (l.length ? l.slice(0, MAX_LIGNES).map((f) => ligneFacture(f, `${f.joursRetard} j de retard`, COUL.retard, tag(f))).join('') + plus(l, 'en retard') : vide('Aucune facture en retard.'));
   }
   function blocEcheances(cl, du, au, titre, sous) {
@@ -348,7 +349,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const dernier = p.lundiImpair
       ? blocEcheances(cl, demain, p.quinzaine.fin, 'Prochaines échéances — 15 jours', `du ${dateFr(demain)} au ${dateFr(p.quinzaine.fin)} · la plus proche en premier`)
       : blocEcheances(cl, demain, p.semaine.fin, 'Échéances de la semaine', `du ${dateFr(demain)} au ${dateFr(p.semaine.fin)} · la plus proche en premier`);
-    const corps = blocAujourdhui(cl, jour) + blocRetard(cl) + dernier;
+    const corps = blocAujourdhui(cl, jour) + blocRetard(cl, jour) + dernier;
     const sujet = `💶 Recouvrement lundi ${dateFr(jour)} — objectif quinzaine ${quinz ? fmt(quinz.montant) : '—'} · objectif semaine ${sem ? fmt(sem.montant) : '—'}`;
     const sousTitre = `Lundi ${dateFr(jour)} · ${p.lundiImpair ? `début de quinzaine (semaine ${semaineIso(jour)})` : `2e semaine de la quinzaine (semaine ${semaineIso(jour)})`}`;
     return { sujet, html: enveloppe(sousTitre, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : statuts Trello non appliqués, objectifs non mis à jour.') };
@@ -361,7 +362,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     if (sem) lignes.push(lReste(sem, 'semaine', COUL.reste, `lundi ${dateFr(p.semaine.debut)}`, 'ce matin 9 h'));
     lignes.push(lRetard(cl, photo7), lEncours(cl, photo7));
     const haut = tableau('Objectifs et ce qu’il y a à recouvrer · chiffres du jour', lignes);
-    const corps = blocAujourdhui(cl, jour) + blocRetard(cl);
+    const corps = blocAujourdhui(cl, jour) + blocRetard(cl, jour);
     const sujet = `💶 Recouvrement ${JOURS_COURTS[jourSemaine(jour)]} ${dateFr(jour)} — ${fmt(auj)} à encaisser aujourd’hui · reste semaine ${sem ? fmt(sem.reste) : '—'}`;
     return { sujet, html: enveloppe(`${JOURS[jourSemaine(jour)].replace(/^./, (c) => c.toUpperCase())} ${dateFr(jour)} · ce qu’il y a à encaisser aujourd’hui`, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : statuts Trello non appliqués.') };
   }

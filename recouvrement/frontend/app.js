@@ -1069,8 +1069,8 @@ wrap.innerHTML=`
 ${et('tout','Tout','Toutes les factures, soldées, annulées et avoirs compris')}
 ${et('all','À recouvrer','Factures avec un reste dû (hors litige et douteux, comptés à part)')}
 ${et('upcoming','À venir','Prochaine échéance après la quinzaine de travail (et promesses datées après la quinzaine)')}
-${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas relancées depuis 7 jours. Hors factures en pause.`)}
-${et('relancee','Relancé','Relancées il y a moins de 7 jours (hors factures en pause)')}
+${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas encore relancées dans cette quinzaine. Hors factures en pause.`)}
+${et('relancee','Relancé','Relancées depuis le début de la quinzaine (hors factures en pause)')}
 ${et('late','En retard','Échéance dépassée, hors factures en pause')}
 ${et('partially_paid','Partiellement réglées')}
 ${et('soldees','Soldées')}
@@ -1279,7 +1279,12 @@ function financeDerniereRelance(inv){
   return best;
 }
 // Relance : 7 jours. Promesse (05/11/2026) : jusqu'au lendemain de la date annoncée, sinon 7 jours.
-function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)return false; const t=new Date(d.date).getTime(); if(isNaN(t))return false; const fin=d.promesse&&d.dp?new Date(String(d.dp)+'T23:59:59').getTime()+86400000:t+FINANCE_DELAI_RELANCE_JOURS*86400000; return Date.now()<fin; }
+// (07/12/2026) Relancée = relance notée depuis le début de la quinzaine en cours (plus de délai de 7 jours) :
+// la facture reste « Relancé » jusqu'à la fin de la quinzaine, puis revient dans « À relancer » si rien n'est payé.
+function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)return false; const t=new Date(d.date).getTime(); if(isNaN(t))return false;
+  if(d.promesse&&d.dp)return Date.now()<new Date(String(d.dp)+'T23:59:59').getTime()+86400000;
+  if(d.promesse)return Date.now()<t+FINANCE_DELAI_RELANCE_JOURS*86400000;
+  return t>=new Date(financeQuinzaine().debut+'T00:00:00').getTime(); }
 // Statuts « de phase » (25/11/2026) : la facture suit la quinzaine et les relances.
 const FINANCE_STATUTS_PHASE=['','a_relancer','a_venir','en_cours','promesse_paiement'];
 function financeEnRetardARelancer(inv){ return financeEstARecouvrer(inv)&&FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&(inv.daysLate||0)>0; }
