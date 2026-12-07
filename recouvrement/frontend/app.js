@@ -1330,6 +1330,10 @@ function financeAppliquerRetardAcomptes(){
     if(inv._daysLateOrigine===undefined)inv._daysLateOrigine=inv.daysLate;
     inv.daysLate=inv._daysLateOrigine; inv._retardAcompte=null;
     if(!(Number(inv.remainingAmountTtc)>0.5))continue;
+    // (07/12/2026, F1111) Paiement partiel d'après Trello : le retard part de la 1re échéance prévue que les
+    // paiements reçus ne couvrent pas entièrement (date dépassée = argent manquant = retard).
+    { const sp=financeSituerPartiel(inv); if(sp&&sp.sit.length){ const prem=sp.sit.find((x)=>x.du>0.01);
+        if(prem&&prem.a.date){ const j=Math.floor((auj-new Date(String(prem.a.date).slice(0,10)+'T00:00:00'))/86400000); inv.daysLate=j; inv.retardEcheanceDue=String(prem.a.date).slice(0,10); if(j>0)inv._retardAcompte={rang:prem.a.rang||null,date:prem.a.date}; continue; } } }
     // (01/12/2026, F7542) Échéancier entièrement daté : le retard se calcule sur la 1re
     // échéance non réglée, et plus sur la date d'échéance de la facture dans Pennylane
     // (souvent celle du 1er acompte). Ex. 1er acompte réglé (« 1/2 payé »), 2e acompte au
@@ -1625,19 +1629,25 @@ function financePaiementPartiel(inv){
 // (07/12/2026) Fiche : suivi du paiement partiel. L'échéancier prévu est gardé et situé : les paiements
 // réels (Pennylane puis Trello, par date) couvrent les échéances dans l'ordre. Puis l'historique des
 // paiements (cumul, reste) et la dernière mise à jour du dossier (relance, promesse).
-function financePaiementPartielFicheHtml(inv){
-  const pp=financePaiementPartiel(inv); if(!pp)return '';
-  const coul=pp.late?'#dc2626':'#b45309';
+// Paiements réels (Pennylane puis Trello, par date) répartis sur l'échéancier prévu, dans l'ordre.
+function financeSituerPartiel(inv,pp){
+  pp=pp||financePaiementPartiel(inv); if(!pp)return null;
   const ac=((inv._acomptesPennylane&&inv._acomptesPennylane.acomptes)||(inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]).filter((a)=>a.type!=='reste'&&a.montant!=null);
   // paiements dans l'ordre : déjà dans Pennylane (sans date connue) puis ceux de Trello
   const flux=[]; if(pp.dejaPl>0.5)flux.push({date:null,montant:pp.dejaPl}); for(const p of pp.paiements)flux.push(p);
-  let cumul=0; const hist=flux.map((p)=>{ cumul=Math.round((cumul+Number(p.montant))*100)/100; return {...p,cumul,reste:Math.round((pp.ttc-cumul)*100)/100}; });
   // échéancier prévu, situé
   let dispo=flux.map((p)=>({date:p.date,m:Number(p.montant)}));
   const sit=ac.map((a)=>{ let du=Number(a.montant); let couvertLe=null;
     while(du>0.01&&dispo.length){ const x=dispo[0]; const pris=Math.min(du,x.m); du=Math.round((du-pris)*100)/100; x.m=Math.round((x.m-pris)*100)/100; couvertLe=x.date||couvertLe; if(x.m<=0.01)dispo.shift(); }
     const paye=Math.round((Number(a.montant)-du)*100)/100;
     return {a,du,paye,couvertLe}; });
+  return {flux,sit};
+}
+function financePaiementPartielFicheHtml(inv){
+  const pp=financePaiementPartiel(inv); if(!pp)return '';
+  const coul=pp.late?'#dc2626':'#b45309';
+  const {flux,sit}=financeSituerPartiel(inv,pp);
+  let cumul=0; const hist=flux.map((p)=>{ cumul=Math.round((cumul+Number(p.montant))*100)/100; return {...p,cumul,reste:Math.round((pp.ttc-cumul)*100)/100}; });
   const auj=financeIsoJour(new Date());
   const ligneEch=(x,i)=>{ const etat=x.du<=0.01?['Couverte','#16a34a']:(x.paye>0?['Partielle','#d97706']:(x.a.date&&x.a.date<auj?['Non payée','#dc2626']:['À venir','#64748b']));
     return `<div style="display:flex;gap:8px;align-items:center;font-size:12px;padding:3px 0"><i style="width:9px;height:9px;border-radius:50%;background:${etat[1]};display:inline-block;flex-shrink:0"></i><span style="min-width:92px">Échéance ${i+1}</span><span style="min-width:80px;color:var(--text-dim)">${x.a.date?formatDateFR(x.a.date):'—'}</span><span style="min-width:90px">${fmtCA(x.a.montant)}</span><span style="color:${etat[1]};font-weight:600">${etat[0]}${x.du<=0.01&&x.couvertLe?' le '+formatDateFR(x.couvertLe):''}${x.du>0.01&&x.paye>0?' · reste '+fmtCA(x.du):''}</span></div>`; };
@@ -1645,7 +1655,7 @@ function financePaiementPartielFicheHtml(inv){
   const maj=d?`${d.promesse?'Promesse':'Relance'} le ${formatDateFR(String(d.date).slice(0,10))}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.texte?' : « '+financeEscHtml(String(d.texte).slice(0,90))+' »':''}`:'';
   return `<div style="border:1px solid var(--border);border-left:3px solid ${coul};border-radius:10px;padding:10px 12px;margin:6px 0 10px;background:var(--surface2)">
 <div style="font-weight:700;font-size:13px">Paiement partiel d'après Trello : ${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}</div>
-<div style="font-size:13px;margin-top:2px">Reste attendu : <strong style="color:${coul}">${fmtCA(pp.reste)}</strong>${pp.late?' · en retard':''}</div>
+<div style="font-size:13px;margin-top:2px">Reste attendu : <strong style="color:${coul}">${fmtCA(pp.reste)}</strong>${(inv.daysLate||0)>0?` · <strong style="color:#dc2626">${inv.daysLate} j de retard</strong>${inv.retardEcheanceDue?` <span style="color:var(--text-dim)">(échéance du ${formatDateFR(inv.retardEcheanceDue)} pas entièrement payée)</span>`:''}`:''}</div>
 ${maj?`<div style="font-size:12px;margin-top:4px">Dernière mise à jour : ${maj}</div>`:''}
 <details style="margin-top:8px"><summary style="cursor:pointer;font-size:12px;font-weight:600;color:var(--accent)">Paiements reçus (${hist.length})</summary>
 ${hist.map((h)=>`<div style="display:flex;gap:8px;font-size:12px;padding:2px 0"><span style="min-width:92px">${h.date?formatDateFR(h.date):'Pennylane'}</span><span style="min-width:90px;font-weight:600;color:#15803d">+ ${fmtCA(h.montant)}</span><span style="color:var(--text-dim)">cumul ${fmtCA(h.cumul)} · reste ${fmtCA(h.reste)}</span></div>`).join('')}
