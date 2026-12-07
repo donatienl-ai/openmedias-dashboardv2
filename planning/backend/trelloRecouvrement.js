@@ -25,10 +25,33 @@ function analyserCommentaireRelance(texte) {
   else if (/mail|^\s*bonjour/i.test(t)) canal = 'mail';
   else if (/\bNRP\b|appel|messagerie|t[ée]l[ée]phon/i.test(t)) canal = 'appel';
   // Promesse de paiement (05/11/2026, Lina) : le client annonce un paiement, ce n'est pas un paiement.
-  const promesse = !/virement (de [\d\s.,]+ ?€ )?re[çc]u le|r[ée]gl[ée] le \d/i.test(t) && /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|avis de virement|r[ée]glera|paiera|payera/i.test(t);
+  // (07/12/2026) « Avis de virement reçu » (F7559) = paiement annoncé, pas encore confirmé → promesse.
+  // « Virement reçu » tout court = paiement confirmé (voir estVirementRecu) → pas une promesse.
+  const sansAvis = t.replace(RE_AVIS_VIREMENT, ' ');
+  const avis = /(avis|preuve|justificatif|copie)\s+(de|du)\s+virement[^.\n]{0,40}(re[çc]u|en pj|en pi[èe]ce jointe|ci-?joint|joint|transmis)|(re[çc]u|ci-?joint)[^.\n]{0,25}(avis|preuve|justificatif|copie)\s+(de|du)\s+virement/i.test(t)
+    && !/ferai suivre|enverr|transmettr|d[èe]s que/i.test(t);
+  const promesse = avis || (!/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis) && /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|avis de virement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i.test(t));
   let datePromesse = null;
-  if (promesse) { const m = t.match(/(?:le|au|avant le|pour le|d'ici le)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i); if (m) { const now = new Date(); let y = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : now.getFullYear(); const mo = Number(m[2]); if (!m[3] && mo < now.getMonth() + 1 - 6) y += 1; if (mo >= 1 && mo <= 12 && Number(m[1]) >= 1 && Number(m[1]) <= 31) datePromesse = `${y}-${String(mo).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; } }
-  return { relance, canal, promesse, datePromesse };
+  if (promesse && !avis) { const m = t.match(/(?:le|au|avant le|pour le|d'ici le)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i); if (m) { const now = new Date(); let y = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : now.getFullYear(); const mo = Number(m[2]); if (!m[3] && mo < now.getMonth() + 1 - 6) y += 1; if (mo >= 1 && mo <= 12 && Number(m[1]) >= 1 && Number(m[1]) <= 31) datePromesse = `${y}-${String(mo).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; } }
+  if (promesse && !avis && !datePromesse) { // (07/12/2026) « vendredi 4 décembre »
+    const mm = t.match(/\b(\d{1,2})(?:er)?\s+(janvier|f[ée]vrier|mars|avril|mai|juin|juillet|ao[uû]t|septembre|octobre|novembre|d[ée]cembre)(?:\s+(\d{4}))?/i);
+    if (mm) { const mois = ['janvier', 'fevrier', 'mars', 'avril', 'mai', 'juin', 'juillet', 'aout', 'septembre', 'octobre', 'novembre', 'decembre'].indexOf(mm[2].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')) + 1;
+      const now = new Date(); let y = mm[3] ? Number(mm[3]) : now.getFullYear(); if (!mm[3] && mois < now.getMonth() + 1 - 6) y += 1;
+      if (mois >= 1 && Number(mm[1]) >= 1 && Number(mm[1]) <= 31) datePromesse = `${y}-${String(mois).padStart(2, '0')}-${String(mm[1]).padStart(2, '0')}`; }
+  }
+  return { relance, canal, promesse, datePromesse, avis };
+}
+const RE_AVIS_VIREMENT = /(avis|preuve|justificatif|copie)\s+(de|du)\s+virement/gi;
+// (07/12/2026) « Virement reçu » noté par l'équipe = facture soldée (comme « Soldée le »).
+// Jamais « avis de virement reçu » (paiement annoncé seulement), ni une négation, ni un acompte
+// ou une échéance (« 1/3 virement reçu »), ni un montant plus petit que le reste dû.
+function estVirementRecu(texte, resteDu) {
+  const s = String(texte || '').replace(RE_AVIS_VIREMENT, ' ').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' $1 DATE');
+  if (!/\bvirement\s+(de\s+[\d\s.,\u00a0\u202f]+\s?€\s+)?(bien\s+)?re[çc]u\b/i.test(s)) return false;
+  if (/\b(pas|aucun|non|jamais|attend\w*|en attente)\b[^.\n]{0,25}virement|virement\s+(n['’]?\s?a\s+)?(toujours\s+)?(pas|non)\b|\b\d+\s*\/\s*\d+\b|acompte|[ée]ch[ée]ance|partiel|\?/i.test(s)) return false;
+  const m = s.match(/(\d{1,3}(?:[ .\u00a0\u202f]\d{3})*(?:,\d{1,2})?)\s?(?:€|euros?)/i);
+  if (m && resteDu != null) { const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); if (v > 0 && v < resteDu - 1) return false; }
+  return true;
 }
 // ── Prélèvements GoCardless (25/11/2026) ─────────────────────────────────────
 // Cartes avec l'étiquette « GCL » (ou « CGL ») : la compta note les dates de
@@ -69,6 +92,8 @@ function analyserCommentaireGcl(texte) {
   const ruby = analyserEcheancierRubypayeur(texte); if (ruby) return ruby;
   const net = String(texte || '').replace(/@[\w.-]+/g, ' ').replace(/[*_#>]+/g, ' ').trim();
   if (!/^(gcl|cgl)\b/i.test(net)) return null;
+  // (07/12/2026) « GCL annulé le 25/11/2026 » (F7559) : le prélèvement est abandonné, ce n'est pas une date de prélèvement.
+  if (/^(gcl|cgl)\b[^\n]{0,30}\bannul/i.test(net)) return { annule: true, lignes: [], remplace: null };
   let corps = net; let remplace = null;
   const mr = net.match(/en\s+remplacement\s+d[ue]s?\s+(?:l['’]\s*)?(?:impay[ée]e?s?|pr[ée]l[èe]vements?|[ée]ch[ée]ances?)?\s*(?:du|de)?\s*(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/i);
   if (mr) { remplace = dateIsoFR(mr[1], mr[2], mr[3]); corps = net.slice(0, mr.index); }
@@ -118,7 +143,8 @@ function planGcl(commentaires) {
   for (const c of coms) {
     const a = analyserCommentaireGcl(c.texte); if (!a) continue;
     const extrait = String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
-    if (a.remplace && plan) {
+    if (a.annule) { plan = { annule: true, lignes: [], le: c.date, textes: [extrait], source: 'gcl' }; continue; }
+    if (a.remplace && plan && !plan.annule) {
       // Date remplacée cherchée dans le plan ; à défaut, la date du plan la plus proche
       // (10 jours au plus) : le prélèvement part parfois 1 ou 2 jours après la date notée.
       let cible = plan.lignes.some((l) => l.date === a.remplace) ? a.remplace : null;
@@ -808,6 +834,7 @@ function construireRapportComplet(db) {
   rapport.liensTrello = []; // 05/11/2026 : lien de la carte Trello de chaque facture (carte ouverte en priorité)
   rapport.listesFactures = []; // 05/11/2026 : colonne Trello de cette carte (report projet / diffusion faite)
   rapport.etiquettesFactures = []; // étiquettes Trello « recouvrement » de chaque facture, pour l'affichage et la recherche
+  rapport.promesses = []; // 07/12/2026 : dernière promesse de paiement / avis de virement par facture
   rapport.paiementsEch = []; // 01/12/2026 : échéances réglées notées « n/m le JJ/MM/AAAA » par la compta
   rapport.gcl = []; // 25/11/2026 : factures des cartes « GCL » (prélèvement GoCardless) + dates de prélèvement prévues
   const facturesOuvertesParCarte = new Map(); // carte → factures encore dues (un plan GCL ne s'applique qu'à une facture seule)
@@ -909,7 +936,10 @@ function construireRapportComplet(db) {
       const soldeeValable = citeLaFacture || !pose || pose.slice(0, 10) >= String(f.date_emission || '');
       const comSoldee = (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
         && /\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(c.texte || '') && !/\b(pas|non|plus|jamais)\s+(encore\s+)?sold/i.test(c.texte || '')
-        && (!numerosDans(c.texte).size || numerosDans(c.texte).has(num)));
+        && (!numerosDans(c.texte).size || numerosDans(c.texte).has(num)))
+        || (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
+        && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && estVirementRecu(c.texte, reste)
+        && (numerosDans(c.texte).size ? numerosDans(c.texte).has(num) : (facturesOuvertesParCarte.get(carte.id) || new Set()).size <= 1));
       if ((bas.includes('soldée') || bas.includes('soldee') || bas.includes('clôture dossier') || bas.includes('cloture dossier')) && soldeeValable) {
         statut = 'solde'; resteReel = 0; lien = carte.shortUrl; notes.push(`Trello : étiquette « ${noms.find((x) => /sold|cl[ôo]ture/i.test(x))} »${pose ? ' (posée le ' + dateFR(pose) + ')' : ''} → Soldée${reste > 1 ? ', Pennylane affiche encore ' + reste.toFixed(2) + ' € (à rapprocher)' : ''}`);
       } else if (comSoldee) {
@@ -949,6 +979,18 @@ function construireRapportComplet(db) {
     { const fs = []; const vus = new Set();
       for (const { carte } of entrees) { if (vus.has(carte.id)) continue; vus.add(carte.id); for (const c of (commsFatima.get(carte.id) || [])) fs.push(c); }
       if (fs.length) { fs.sort((a, b) => (a.date < b.date ? 1 : -1)); rapport.commentairesFatima.push({ id: f.id, c: fs.slice(0, 5) }); } }
+    // (07/12/2026) Dernière promesse de paiement (ou avis de virement reçu) de la carte, sur TOUS
+    // les commentaires : la facture reste dans le filtre « Promesse de paiement » jusqu'à « Soldée le »
+    // ou « virement reçu ».
+    { let best = null; const vus = new Set();
+      for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
+        for (const c of (tousComms.get(carte.id) || [])) {
+          if (!c.date || /^\[Pi[èe]ce jointe/.test(c.texte || '') || c.date.slice(0, 10) < String(f.date_emission || '')) continue;
+          const n = numerosDans(c.texte); if (n.size && !n.has(num)) continue;
+          const an = analyserCommentaireRelance(c.texte); if (!an.promesse) continue;
+          if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) };
+        } }
+      if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
         if ((carte.idLabels || []).some((idl) => RE_ETIQUETTE_GCL.test(String(etiquettes.get(idl) || ''))) || (tousComms.get(carte.id) || []).some((c) => estEcheancierRubypayeur(c.texte))) cartesGcl.push(carte); }
@@ -967,7 +1009,7 @@ function construireRapportComplet(db) {
             couvertInitial = b0 && b0.plan_le === plan.le ? Number(b0.couvert_initial) : couvert;
           } catch (e) { couvertInitial = null; }
         }
-        rapport.gcl.push({ id: f.id, couvertInitial, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], statuts: plan ? plan.lignes.map((l) => l.statut || null) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
+        rapport.gcl.push({ id: f.id, annule: !!(plan && plan.annule), couvertInitial, dates: plan ? plan.lignes.map((l) => l.date) : [], montants: plan ? plan.lignes.map((l) => l.montant) : [], statuts: plan ? plan.lignes.map((l) => l.statut || null) : [], le: plan ? plan.le : null, texte: plan ? plan.textes[plan.textes.length - 1] : null, source: plan ? plan.source : 'gcl', facturesCarte: Math.max(1, autres.size) });
       } }
     { // Échéances réglées « n/m le … » : sur une carte qui porte plusieurs factures, seulement
       // pour la facture qui a m échéances dans sa mention Pennylane (même règle que « a/b payé »).
@@ -1161,7 +1203,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
       // (03/11/2026) Groupe SCP retiré du dashboard : ses avoirs non plus (ex. F7213).
       const pieceScp = new Set(db.prepare("SELECT i.invoice_number AS n FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id WHERE c.name LIKE '%SCP%'").all().map((x) => String(x.n)));
       const aVerifier = items.filter((x) => x.facture !== 'F5885' && !pieceScp.has(String(x.facture)) && !classees.has(String(x.id)));
-      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
+      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], promesses: r.promesses || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
@@ -1190,6 +1232,8 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
 module.exports.normNom = normNom;
 module.exports.analyserCommentaireGcl = analyserCommentaireGcl;
 module.exports.planGcl = planGcl;
+module.exports.analyserCommentaireRelance = analyserCommentaireRelance;
+module.exports.estVirementRecu = estVirementRecu;
 module.exports.paiementsEcheances = paiementsEcheances;
 module.exports.numerosDans = numerosDans;
 module.exports._etat = etat;
