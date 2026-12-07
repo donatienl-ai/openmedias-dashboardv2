@@ -953,7 +953,7 @@ if(key==='all')return true;
 // autre système, non lié).
 if(key==='douteux_manuel')return inv.internalStatus==='douteux';
 if(key==='pas_de_date_tournage')return inv.internalStatus==='pas_de_date_tournage'; // (25/11/2026)
-if(key==='gcl')return financeEstGcl(inv)&&financeResteOuvert(inv); // (01/12/2026) GCL / échéancier Rubypayeur pas encore soldés à 100 %
+if(key==='gcl')return financeEstGcl(inv)&&financeResteOuvert(inv)&&!FINANCE_HORS_PROMESSE.includes(inv.internalStatus); // (07/12/2026) hors litige, douteux, report projet // (01/12/2026) GCL / échéancier Rubypayeur pas encore soldés à 100 %
 if(key==='promesse')return financeEnPromesse(inv); // (07/12/2026) promesses + avis de virement, jusqu'à « Soldée le » / « virement reçu »
 if(key==='alexis')return financeApporteur(inv)==='alexis'; // (01/12/2026) tous les clients d'Alexis, soldées comprises
 if(key==='litige_manuel')return inv.internalStatus==='litige';
@@ -1198,14 +1198,14 @@ function financeAEcheanceQuinzaine(inv){ return financeEstARecouvrer(inv)&&FINAN
 // (01/12/2026) Promesse de paiement datée : promesse après la quinzaine → « À venir », même si
 // la facture est en retard ; promesse dans la quinzaine (ou dépassée) → « À relancer ».
 // Date lue dans le commentaire Trello de la promesse. Sans date : règle habituelle.
-function financeDatePromesse(inv){ if(!inv||inv.internalStatus!=='promesse_paiement')return null; const d=financeDerniereRelance(inv); return d&&d.promesse&&d.dp?String(d.dp).slice(0,10):null; }
+function financeDatePromesse(inv){ if(!inv||inv.internalStatus!=='promesse_paiement')return null; { const p=financePromesseActive(inv); if(p&&p.dp)return String(p.dp).slice(0,10); } const d=financeDerniereRelance(inv); return d&&d.promesse&&d.dp?String(d.dp).slice(0,10):null; }
 function financePromesseApresQuinzaine(inv){ const dp=financeDatePromesse(inv); return !!dp&&dp>financeQuinzaine().fin; }
 function financePromesseDansQuinzaine(inv){ const dp=financeDatePromesse(inv); return !!dp&&dp<=financeQuinzaine().fin; }
 function financeDansListeARelancer(inv){ if(financePromesseApresQuinzaine(inv))return false; return financeEnRetardARelancer(inv)||financeAEcheanceQuinzaine(inv)||(financeEstARecouvrer(inv)&&financePromesseDansQuinzaine(inv)); }
-function financeEstARelancer(inv){ return financeDansListeARelancer(inv)&&(!financeRelanceRecente(inv)||financePromesseDansQuinzaine(inv)); }
+function financeEstARelancer(inv){ return financeDansListeARelancer(inv)&&(!financeRelanceRecente(inv)||financePromesseDansQuinzaine(inv))&&(inv.internalStatus!=='promesse_paiement'||financePromesseDansQuinzaine(inv)); } // (07/12/2026) promesse d'actualité : seulement dans « Promesse », sauf date promise dans la quinzaine (règle compta du 01/12)
 // Onglet « Relancé » (05/11/2026, Lina) : toute facture à recouvrer relancée il y a moins de 7 jours,
 // quel que soit son statut (report projet, pas encore échue…).
-function financeEstRelancee(inv){ return financeEstARecouvrer(inv)&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
+function financeEstRelancee(inv){ return financeEstARecouvrer(inv)&&inv.internalStatus!=='report_projet'&&financeRelanceRecente(inv)&&!financePromesseDansQuinzaine(inv); } // promesse dans la quinzaine : dans « À relancer » (01/12/2026)
 function financeDerniereRelanceHtml(inv){ const d=financeDerniereRelance(inv); if(!d)return ''; if(d.promesse&&financePromesseActive(inv))return ''; /* (07/12/2026) déjà affichée par financePromesseHtml */ return `<div style="font-size:11px;color:var(--text-muted);margin-top:2px">${d.promesse?'Promesse':'Relancé'} le ${formatDateFR(String(d.date).slice(0,10))}${d.promesse&&d.dp?' (paiement annoncé le '+formatDateFR(String(d.dp))+')':''}${d.canal?' ('+financeEscHtml(d.canal)+')':''}${d.a?' · '+financeEscHtml(d.a):''}</div>`; }
 // Dernier commentaire utile de la carte Trello, avec son auteur (05/11/2026, Lina) — sauf si c'est la relance déjà affichée.
 function financeDernierCommentaireHtml(inv){ const c=financeCommentairesFatima(inv)[0]; if(!c||!c.date)return ''; const d=financeDerniereRelance(inv); if(d&&d.date===c.date)return ''; const t=String(c.texte||''); return `<div title="${financeEscHtml(t)}" style="font-size:11px;color:var(--text-muted);margin-top:2px;max-width:240px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Dernier com. ${formatDateFR(String(c.date).slice(0,10)).slice(0,5)} · ${financeEscHtml(c.a||'Trello')} : ${financeEscHtml(t)}</div>`; }
@@ -1251,8 +1251,10 @@ function financeAppliquerStatutRelance(){
     if(st!==''&&st!=='a_relancer'&&st!=='a_venir'&&st!=='en_cours'&&st!=='promesse_paiement')continue;
     if(inv.statutManuelLe){ const dm=financeDerniereRelance(inv); if(!dm||String(dm.date)<=String(inv.statutManuelLe))continue; } // statut choisi à la main : seule une relance plus récente le fait bouger
     if(!(Number(inv.remainingAmountTtc)>0.5))continue;
-    if(financeRelanceRecente(inv)){ const d=financeDerniereRelance(inv); const cible=d&&d.promesse?'promesse_paiement':'en_cours'; if(st!==cible){ inv.internalStatus=cible; inv._statutRelanceAuto=true; } }
-    else if((st==='en_cours'||st==='promesse_paiement')&&(inv.daysLate||0)>0){ inv.internalStatus='a_relancer'; inv._statutRelanceAuto=true; }
+    // (07/12/2026) Le statut affiché = le filtre : « Promesse de paiement » tant que la promesse est d'actualité.
+    if(financePromesseActive(inv)){ if(st!=='promesse_paiement'){ inv.internalStatus='promesse_paiement'; inv._statutRelanceAuto=true; } continue; }
+    if(financeRelanceRecente(inv)){ const d=financeDerniereRelance(inv); const cible=d&&d.promesse?'':'en_cours'; if(st!==cible){ inv.internalStatus=cible; inv._statutRelanceAuto=true; } }
+    else if(st==='promesse_paiement'||(st==='en_cours'&&(inv.daysLate||0)>0)){ inv.internalStatus=''; inv._statutRelanceAuto=true; } // promesse dépassée / relance ancienne : suivi normal (À relancer / À venir)
   }
 }
 // ── QUINZAINE DE TRAVAIL (25/11/2026, stabilisation) ─────────────────────────────
@@ -1298,11 +1300,18 @@ function financeRangPromesse(inv,dateCom){
 function financePromesseTenue(inv,dateCom){ const r=financeRangPromesse(inv,dateCom); return !!(r&&r.tenue); }
 // (07/12/2026) Litiges (stand-by Forbes) et douteux (procédures) : jamais dans « Promesse de paiement ».
 const FINANCE_HORS_PROMESSE=['litige','douteux','report_projet']; // report projet aussi ; « Pas de date de tournage » reste dans le filtre
-function financePromesseActive(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; return p; }
-function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'); }
-function financePromesseNonTenue(inv){ const p=financePromesseActive(inv); return !!p&&!p.avis&&!!p.dp&&String(p.dp).slice(0,10)<financeIsoJour(new Date()); }
+// Promesse « courante » : la dernière, pas encore tenue (sert aussi au badge « Promesse non tenue »).
+function financePromesseCourante(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; return p; }
+// (07/12/2026) Promesse « d'actualité » : avis de virement reçu (jusqu'à « Soldée le » / « virement reçu »),
+// promesse datée tant que la date n'est pas passée, promesse sans date pendant 7 jours. Au-delà,
+// elle sort du statut et du filtre « Promesse de paiement » ; la facture reprend son suivi normal.
+function financePromesseActive(inv){ const p=financePromesseCourante(inv); if(!p)return null; if(p.avis)return p; const auj=financeIsoJour(new Date());
+  if(p.dp)return String(p.dp).slice(0,10)>=auj?p:null;
+  return (Date.now()-new Date(p.date).getTime())<=FINANCE_DELAI_RELANCE_JOURS*86400000?p:null; }
+function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'&&!FINANCE_HORS_PROMESSE.includes(inv.internalStatus)); }
+function financePromesseNonTenue(inv){ const p=financePromesseCourante(inv); return !!p&&!p.avis&&!!p.dp&&String(p.dp).slice(0,10)<financeIsoJour(new Date()); }
 function financePromesseHtml(inv){
-  const p=financePromesseActive(inv); if(!p)return '';
+  const p=financePromesseCourante(inv); if(!p)return ''; if(!financePromesseActive(inv)&&!financePromesseNonTenue(inv))return ''; // promesse sans date expirée : plus affichée
   const le=formatDateFR(String(p.date).slice(0,10)); const qui=p.a?' · '+financeEscHtml(p.a):''; const titre=financeEscHtml(p.texte||'');
   const r=financeRangPromesse(inv,p.date); const ech=r&&r.rang?` · échéance ${r.rang}/${r.total}`:'';
   if(p.avis)return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Avis de virement reçu le ${le}${ech} · en attente de confirmation${qui}</div>`;
