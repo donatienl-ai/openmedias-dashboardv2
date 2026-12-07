@@ -269,6 +269,11 @@ rang INTEGER NOT NULL,
 regle_le TEXT DEFAULT (datetime('now')),
 PRIMARY KEY (invoice_id, rang)
 );
+CREATE TABLE IF NOT EXISTS finance_pas_de_date (
+invoice_id TEXT PRIMARY KEY REFERENCES pennylane_invoices(id) ON DELETE CASCADE,
+vu_le TEXT NOT NULL,
+retire_le TEXT
+);
 CREATE TABLE IF NOT EXISTS finance_echeancier_base (
 invoice_id TEXT PRIMARY KEY REFERENCES pennylane_invoices(id) ON DELETE CASCADE,
 plan_le TEXT NOT NULL,

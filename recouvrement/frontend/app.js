@@ -452,8 +452,10 @@ function financeAppliquerRestesReels(){
     // Trello prioritaire : statut et reste dû décidés côté serveur (étiquettes, « soldée », paiements, fractions).
     const dec=financeDecisionsTrello.get(String(inv.id));
     inv._noteTrello=dec&&dec.note?dec.note:'';
-    if(dec&&(dec.statut==='solde'||dec.statut==='report_projet'||dec.statut==='litige'||dec.resteReel!=null)){
-      if(!inv.statutManuelLe&&(dec.statut==='solde'||dec.statut==='report_projet'||dec.statut==='litige'))inv.internalStatus=dec.statut; // statut choisi à la main : il prime sur Trello (05/11/2026)
+    // (07/12/2026) étiquette « Pas de date de tournage » retirée : la facture reprend son état réel (report projet, ou suivi des échéances)
+    if(dec&&dec.finPasDeDate&&inv.internalStatus==='pas_de_date_tournage'&&(!inv.statutManuelLe||String(inv.statutManuelLe)<String(dec.finPasDeDate)))inv.internalStatus=dec.statutCarte==='report_projet'?'report_projet':'';
+    if(dec&&(dec.statut==='solde'||dec.statut==='report_projet'||dec.statut==='litige'||dec.statut==='pas_de_date_tournage'||dec.resteReel!=null)){
+      if(!inv.statutManuelLe&&(dec.statut==='solde'||dec.statut==='report_projet'||dec.statut==='litige'||dec.statut==='pas_de_date_tournage'))inv.internalStatus=dec.statut; // statut choisi à la main : il prime sur Trello (05/11/2026)
       let rr=dec.statut==='solde'?(inv.statutManuelLe&&inv.internalStatus!=='solde'?pl:0):(dec.resteReel!=null?Number(dec.resteReel):pl);
       if(dec.statut!=='solde'&&totAv>0&&pl>ttc-totAv+1)rr=Math.min(rr,financeArrondi(pl-totAv));
       if(Math.abs(rr-pl)>0.5){ inv._resteReel={pennylane:pl,avoirs:totAv,reel:rr,nums,trello:true}; setReste(Math.max(0,rr)); }
