@@ -1694,7 +1694,7 @@ function financePaiementPartiel(inv){
   // additionne pas. Déjà payé = le plus grand des deux (Trello = historique complet des virements reçus ;
   // Pennylane peut en avoir plus, ou moins s'il n'est pas encore rapproché).
   const dejaPl=Math.round((ttc-restePl)*100)/100, trello=Math.round(Number(p.montant)*100)/100;
-  const regle=Math.max(dejaPl,trello); const reste=Math.round((ttc-regle)*100)/100; if(!(reste>0.5)||!(trello>dejaPl+0.5))return null;
+  const regle=Math.max(dejaPl,trello); const reste=Math.round((ttc-regle)*100)/100; if(!(reste>0.5))return null; // (08/12/2026) bloc affiché dès qu'il y a des virements notés dans Trello, même déjà rapprochés dans Pennylane
   return {regle,reste,ttc,details:p.details||[],paiements:p.paiements||[],dejaPl,trello,late:(inv.daysLate||0)>0};
 }
 // (07/12/2026) Fiche : suivi du paiement partiel. L'échéancier prévu est gardé et situé : les paiements
