@@ -313,11 +313,22 @@ let financePeriodTo=null; // 'YYYY-MM-DD' ou null
 // Factorisé pour être réutilisable avec des bornes EXPLICITES (pas seulement
 // les globales financePeriodFrom/To) — sert au calcul de la période N-1 pour
 // la comparaison affichée sur les KPI (cf. financePreviousPeriodBounds).
+// (08/12/2026, demande Marion) Une période = les factures en retard toujours dues, quelle que soit leur
+// ancienneté, + les échéances de la période : même périmètre que l'objectif de la quinzaine du mail
+// récap (« factures en retard + échéances du … au … »). Une facture soldée ou à échéance antérieure
+// mais pas encore en retard reste hors période.
+function financeToujoursDue(inv){
+const r=inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0);
+return r>0&&inv.internalStatus!=='solde'&&(!inv.status||!FINANCE_HORS_RECOUVREMENT.includes(inv.status));
+}
 function invoiceInRange(inv,from,to){
 if(!from&&!to)return true;
 if(!inv.deadline)return false; // pas d'échéance (ex. brouillon) : hors période dès qu'une borne est posée
-if(from&&inv.deadline<from)return false;
 if(to&&inv.deadline>to)return false;
+if(from&&inv.deadline<from){
+  const auj=new Date(); const today=`${auj.getFullYear()}-${String(auj.getMonth()+1).padStart(2,'0')}-${String(auj.getDate()).padStart(2,'0')}`;
+  return inv.deadline<today&&financeToujoursDue(inv); // retard antérieur à la période, toujours dû
+}
 return true;
 }
 function financeMatchesPeriod(inv){ return invoiceInRange(inv,financePeriodFrom,financePeriodTo); }
@@ -662,11 +673,16 @@ let nbARelancer=0,montantARelancer=0,nbARelancerRetard=0,nbARelancerQuinzaine=0;
 let nbRelancees=0,montantRelancees=0,totalEncours=0,montantEnRetard=0,nbEnRetard=0,montantActionable=0,nbActionable=0,montantLitige=0,nbLitige=0,nbHorsLitige=0;
 // (03/11/2026, Lina) litige hors encours total, sauf quand on ne regarde que des litiges (onglet / recherche).
 const vueLitige=unpaid.length>0&&unpaid.every((i)=>i.internalStatus==='litige');
+// (08/12/2026) Reports projet aussi hors encours total, comme dans le mail récap (« hors litiges, reports
+// projet et douteux »), sauf quand on ne regarde que des reports projet.
+const vueReport=unpaid.length>0&&unpaid.every((i)=>i.internalStatus==='report_projet');
+let montantReport=0,nbReport=0;
 const aging={j0_30:0,j31_60:0,j61_90:0,j90_plus:0};
 const parStatut={}; const retardParStatut={}; // vue "pipeline" : répartition de l'encours par statut interne, retard ou pas
 for(const inv of unpaid){
 const remaining=inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0);
-if(vueLitige||(inv.internalStatus||'')!=='litige'){ totalEncours+=remaining; nbHorsLitige++; } else { montantLitige+=remaining; nbLitige++; }
+if((inv.internalStatus||'')==='report_projet'&&!vueReport){ montantReport+=remaining; nbReport++; }
+else if(vueLitige||(inv.internalStatus||'')!=='litige'){ totalEncours+=remaining; nbHorsLitige++; } else { montantLitige+=remaining; nbLitige++; }
 const statut=(['en_cours','promesse_paiement','a_venir'].includes(inv.internalStatus)?'a_relancer':inv.internalStatus)||'a_relancer'; // « Relancé » (en_cours) et « À venir » comptés avec « À relancer » (05/11 et 25/11/2026)
 // (25/11/2026) Liste « À relancer » : retards + échéances de la quinzaine de travail, hors relance de moins de 7 jours.
 if(financeDansListeARelancer(inv)){ if(!financeEstARelancer(inv)){ nbRelancees+=1; montantRelancees+=remaining; } else { nbARelancer+=1; montantARelancer+=remaining; if((inv.daysLate||0)>0)nbARelancerRetard+=1; else nbARelancerQuinzaine+=1; } }
@@ -724,6 +740,8 @@ const douteuxListe=financeInvoicesCache.filter(inv=>inv.internalStatus==='douteu
 const montantDouteux=douteuxListe.reduce((s,inv)=>s+financeResteDe(inv),0);
 return {
 totalEncours,
+montantReport,
+nbReport,
 montantDouteux,
 nbDouteux:douteuxListe.length,
 montantEnRetard,
@@ -837,7 +855,7 @@ const parStatutForSegs={...parStatut,__autre:{count:autreCount,montant:autreMont
 const barSegs=statutSegs.map(s=>({label:s.label,pct:statutTotal?((parStatutForSegs[s.key]||{}).montant||0)/statutTotal*100:0,color:s.color}));
 const rpC=((k.retardParStatut||{}).report_projet||{}).count||0, rpM=((k.retardParStatut||{}).report_projet||{}).montant||0, litC=((k.retardParStatut||{}).litige||{}).count||0, litM=((k.retardParStatut||{}).litige||{}).montant||0;
 wrap.innerHTML=`
-<div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:var(--accent)"></span>Encours total</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures </div>${(vueGlobale&&k.nbDouteux>0)||k.nbLitige>0?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Douteux : tapez « douteux » dans la recherche · Litige : onglet Litige">hors ${[vueGlobale&&k.nbDouteux>0?`douteux ${fmtCACompact(k.montantDouteux)}`:'',k.nbLitige>0?`litige ${fmtCACompact(k.montantLitige)}`:''].filter(Boolean).join(' · ')}</div>`:''}</div>
+<div class="kpi-card"><div class="kpi-eyebrow" title="Factures en retard (quelle que soit leur ancienneté) + factures à échéance sur la période choisie. Hors litiges, reports projet et douteux, comme le mail récap."><span class="dot" style="background:var(--accent)"></span>Encours total</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures </div>${(vueGlobale&&k.nbDouteux>0)||k.nbLitige>0||k.nbReport>0?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Douteux : tapez « douteux » dans la recherche · Litige : onglet Litige · Report projet : onglet Report projet">hors ${[vueGlobale&&k.nbDouteux>0?`douteux ${fmtCACompact(k.montantDouteux)}`:'',k.nbLitige>0?`litige ${fmtCACompact(k.montantLitige)}`:'',k.nbReport>0?`report projet ${fmtCACompact(k.montantReport)}`:''].filter(Boolean).join(' · ')}</div>`:''}</div>
 <div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas relancées depuis 7 jours. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>À relancer ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">${k.nbRelancees} relancée${k.nbRelancees>1?'s':''} depuis moins de 7 j · ${fmtCACompact(k.montantRelancees)}</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
 <div class="kpi-card" title="${k.nbFacturesEnRetard} factures en retard, dont ${litC} en litige (${fmtCACompact(litM)}) et ${rpC} en report projet (${fmtCACompact(rpM)}). Hors soldées, annulées, douteux."><div class="kpi-eyebrow"><span class="dot" style="background:var(--gold)"></span>Taux de retard ⓘ</div><div class="kpi-val" style="color:var(--gold)">${vueGlobale?k.tauxDeRetard+'%':'—'}</div><div class="kpi-lbl">${vueGlobale?'':'Onglet À recouvrer uniquement · '}${k.nbFacturesEnRetard} factures en retard</div></div>
 <div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:#14b8a6"></span>DSO</div><div class="kpi-val" style="color:#14b8a6">${(k.dso!=null&&financeVueGlobale())?k.dso+'j':'—'}</div><div class="kpi-lbl">${financeVueGlobale()?'':'Calculé sur l\'onglet Toutes uniquement · '}Délai moyen de paiement (${(financePeriodFrom||financePeriodTo)?`période sélectionnée, ${k.periodJours}j`:`${k.periodJours}j glissants`})</div></div>
