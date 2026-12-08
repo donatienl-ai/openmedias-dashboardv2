@@ -1038,7 +1038,8 @@ function construireRapportComplet(db) {
           if (!c.date || /^\[Pi[èe]ce jointe/.test(c.texte || '') || c.date.slice(0, 10) < String(f.date_emission || '')) continue;
           const n = numerosDans(c.texte); if (n.size && !n.has(num)) continue;
           const an = analyserCommentaireRelance(c.texte); if (!an.promesse) continue;
-          if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) };
+          if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')),
+            montant: montantPaiement(c.texte) || null, brut: String(c.texte) }; // (08/12/2026) montant annoncé → échéance visée
         } }
       // (07/12/2026) « virement reçu » noté après la promesse : promesse tenue. Pour les factures en
       // plusieurs échéances, la promesse est rattachée à une échéance côté écran (financeRangPromesse).
@@ -1046,10 +1047,16 @@ function construireRapportComplet(db) {
       // (08/12/2026, CIRAD) Échéance notée réglée par la compta (« 1/2 le 10/08/2026 ») APRÈS la promesse ou
       // l'avis de virement : promesse tenue. Si la promesse cite son échéance (« avis de virement 1/2 »),
       // il faut que ce soit celle-là.
-      if (best) { const rang = [...String(best.texte).matchAll(/(\S+\s+)?\b(\d{1,2})\s*\/\s*(\d{1,2})\b(?!\s*\/)/g)]
+      if (best) { const rang = [...String(best.brut).matchAll(/(\S+\s+)?\b(\d{1,2})\s*\/\s*(\d{1,2})\b(?!\s*\/)/g)]
           .filter((x) => !/^(le|du|au|avant|ce|d['’]ici|jusqu['’]au|pour)\s/i.test(x[1] || '') && Number(x[2]) <= Number(x[3]) && Number(x[3]) <= 24).map((x) => [x[0], x[2], x[3]])[0] || [];
         const payees = [...vus].flatMap((id) => paiementsEcheances(tousComms.get(id) || [])).filter((p) => p.le > best.date);
         if (payees.some((p) => !rang[1] || (p.n === Number(rang[1]) && p.m === Number(rang[2])))) best = null; }
+      // (08/12/2026) Relance faite un jour suivant la promesse (après la date promise s'il y en a une) et qui n'en
+      // est pas une nouvelle : promesse non tenue, la facture reprend son suivi normal. Notre réponse le jour même
+      // (« merci, nous restons dans l'attente de l'avis ») ne compte pas.
+      if (best && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date.slice(0, 10) > best.date.slice(0, 10) && (!best.dp || c.date.slice(0, 10) > best.dp) && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && (() => { const x = analyserCommentaireRelance(c.texte); return x.relance && !x.promesse; })()))) best = null;
+      if (best) { const r = [...String(best.brut).matchAll(/(\S+\s+)?\b(\d{1,2})\s*\/\s*(\d{1,2})\b(?!\s*\/)/g)].filter((x) => !/^(le|du|au|avant|ce|d['’]ici|jusqu['’]au|pour)\s/i.test(x[1] || '') && Number(x[2]) <= Number(x[3]) && Number(x[3]) <= 24)[0];
+        if (r) best.rang = [Number(r[2]), Number(r[3])]; delete best.brut; }
       if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
