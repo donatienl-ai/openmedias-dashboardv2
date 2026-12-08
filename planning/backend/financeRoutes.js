@@ -12,9 +12,11 @@ function appliquerDatesModifiees(res, dates, aujourdhui) {
   const acomptes = res.acomptes.map((a) => {
     const d = dates.get(Number(a.rang));
     if (!d || !d.due_date) return a;
-    const regle = Number(a.regle) || 0;
+    // (08/12/2026, F7458) réglé inconnu (null) : déduit du reste à payer, sinon 0 — l'état doit toujours suivre
+    // la nouvelle date (2e acompte reporté au 09/12 affiché « En retard » le 08/12).
+    const regle = a.regle != null ? (Number(a.regle) || 0) : (a.montant != null && a.resteAPayer != null ? Math.max(0, Number(a.montant) - Number(a.resteAPayer)) : 0);
     let etat = a.etat;
-    if (a.montant != null && a.regle != null) {
+    if (a.montant != null && a.etat !== 'annulee') {
       if (regle >= a.montant - 0.01) etat = 'soldee';
       else if (d.due_date < aujourdhui) etat = 'en_retard';
       else if (regle > 0) etat = 'partielle';
