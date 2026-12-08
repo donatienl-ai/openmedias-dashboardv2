@@ -1038,6 +1038,22 @@ function setFinanceSituation(x){ financeSituation=x||'toutes'; financeRafraichir
 // "Toutes" sert aussi de repère rapide pour vérifier que la dernière synchro
 // a bien ramené le nombre de factures attendu (à comparer avec le total
 // affiché côté Pennylane).
+// (08/12/2026) Survol de l'onglet « Annulées » : ce qu'il contient, compté par motif (période et filtres en cours).
+function financeAnnuleesTitre(liste){
+  const n={refaite:0,projet:0,cloture:0,avoir:0,partiel:0,autre:0}; let aVerifier=0;
+  for(const inv of liste){ const m=financeAnnulationMotif(inv); if(m&&m.aVerifier)aVerifier++;
+    if(m&&m.type==='projet'&&financeClotureDossier(inv))n.cloture++; else if(m&&n[m.type]!=null)n[m.type]++; else n.autre++; }
+  const l=['Factures annulées ou abandonnées, par motif :',
+    `• Annulées par avoir et refaites : ${n.refaite}`,
+    `• Projet annulé (liste Trello ANNULATIONS ou étiquette annulation) : ${n.projet}`,
+    `• Dossier clôturé (étiquette « clôture dossier ») : ${n.cloture}`,
+    `• Annulées par avoir dans Pennylane : ${n.avoir}`,
+    `• Avoir partiel, reste dû : ${n.partiel}`];
+  if(n.autre)l.push(`• Autres : ${n.autre}`);
+  if(aVerifier)l.push(`dont ${aVerifier} à vérifier (carte dans ANNULATIONS mais aucun avoir)`);
+  l.push('Le total suit la période choisie en haut.');
+  return financeEscHtml(l.join('\n')).replace(/\n/g,'&#10;');
+}
 function renderFinanceTabs(){
 const wrap=document.getElementById('finance-tabs');
 if(!wrap)return;
@@ -1075,10 +1091,10 @@ ${et('upcoming','À venir','Prochaine échéance après la quinzaine de travail 
 ${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas encore relancées dans cette quinzaine. Hors factures en pause.`)}
 ${et('relancee','Relancé','Relancées depuis le début de la quinzaine (hors factures en pause)')}
 ${et('late','En retard','Échéance dépassée, hors factures en pause')}
-${et('partially_paid','Partiellement réglées')}
-${et('soldees','Soldées')}
-${et('cancelled','Annulées')}
-${et('credit_note','Avoirs')}
+${et('partially_paid','Partiellement réglées','Une partie est payée, il reste un montant dû')}
+${et('soldees','Soldées','Payées en totalité, ou notées soldées dans Trello')}
+${et('cancelled','Annulées',financeAnnuleesTitre(list.filter((i)=>financeMatchesEtape(i,'cancelled')&&financeMatchesSituation(i)&&financeMatchesGroupes(i))))}
+${et('credit_note','Avoirs','Les avoirs eux-mêmes (documents Pennylane), pas les factures annulées')}
 </div></div>
 <div style="height:1px;background:var(--border-soft);width:100%;margin:2px 0"></div>
 <div style="${rangee}">${titreRangee('Situation','Trello ou choix manuel')}<div style="${boutons}">
