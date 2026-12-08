@@ -79,6 +79,9 @@ function montantPaiement(texte) {
   const { s, out: tous } = montantsDans(texte);
   const out = tous.some((x) => !x.ht) ? tous.filter((x) => !x.ht) : tous; // « 800 € HT soit 960 € TTC » → 960
   if (out.length <= 1) return out.length ? out[0].v : null;
+  // (08/12/2026, F1111) « deux fois 500,00 € soit 1.000,00 € » : le total annoncé par « soit » l'emporte.
+  const soit = out.find((x) => /\b(soit|au total|total de|en tout)\s*(de\s+)?$/i.test(s.slice(Math.max(0, x.i - 16), x.i)));
+  if (soit && /(\d|deux|trois|quatre|cinq|six)\s*fois|\+/i.test(s.slice(Math.max(0, soit.i - 60), soit.i))) return soit.v;
   const phrase = (i) => { const a = Math.max(s.lastIndexOf('\n', i), s.lastIndexOf('. ', i)) + 1; let b = s.slice(i).search(/\n|\.\s/); b = b < 0 ? s.length : i + b; return s.slice(a, b); };
   const bon = out.find((x) => RE_PHRASE_PAIEMENT.test(phrase(x.i)) && !RE_PHRASE_DU.test(phrase(x.i)))
     || out.find((x) => RE_PHRASE_PAIEMENT.test(phrase(x.i)));
@@ -650,7 +653,7 @@ function construireRapportComplet(db) {
     cartesParNom.get(k).push(c);
   }
   // Paiement annoncé : formulations positives seulement (« Soldée le », « virement reçu »…).
-  const estPaiement = (t) => /sold[ée]e?\s+le|virement\b[^\n]{0,40}\b(re[çc]u|fait|effectu)|r[ée]gl[ée]e?\s+le|pay[ée]e?\s+le|encaiss[ée]e?\s+le/i.test(t)
+  const estPaiement = (t) => /sold[ée]e?\s+le|virements?\b[^\n]{0,40}\b(re[çc]u|fait|effectu)|r[ée]gl[ée]e?\s+le|pay[ée]e?\s+le|encaiss[ée]e?\s+le/i.test(t)
     && !/\bn['’]?\s?(est|a|ont)\s+(toujours\s+)?pas|pas\s+(encore\s+)?(r[ée]gl|pay|re[çc]u)|pourquoi|toujours pas|\b(demand|relanc|attend|en attente|pr[ée]vu|promet|promesse|va\s+(payer|r[ée]gler|faire|envoyer))/i.test(t)
     && !/^\[Pièce jointe « [^»]*(facture|avoir|devis|bdc|bon de commande)/i.test(t);
   const montantDans = (t) => montantPaiement(t);
@@ -731,12 +734,16 @@ function construireRapportComplet(db) {
       const cite = numerosDans(c.texte);
       if (!(cite.has(num) || (!cite.size && ouvertesClient.filter((x) => String(x.date_emission) <= c.date.slice(0, 10)).length === 1))) continue;
       const m = montantDans(c.texte);
-      if (!m || m >= restant(f) - 1) continue;
-      const cle = `${m}|${c.date.slice(0, 10)}`;
+      // (08/12/2026, F1111) comparé au montant de la facture, pas au reste Pennylane (qui peut déjà inclure
+      // ces virements) : le front prend le plus grand de « payé selon Pennylane » et « payé selon Trello ».
+      if (!m || m >= Number(f.amount) - 1) continue;
+      // (08/12/2026) date du virement écrite dans le commentaire (« reçu le 15/10/2026 ») plutôt que celle du commentaire
+      const dv = String(c.texte).match(/re[çc]us?\s+le\s+(\d{1,2})\/(\d{1,2})\/(\d{4})/i); const dPay = (dv && dateIsoFR(dv[1], dv[2], dv[3])) || c.date.slice(0, 10);
+      const cle = `${m}|${dPay}`;
       if (vus.has(cle)) continue;
-      vus.add(cle); total += m; details.push(`${dateFR(c.date)} : ${eur(m)}${c.pj ? ' (pièce jointe)' : ''}`); paiements.push({ date: c.date.slice(0, 10), montant: m, texte: String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140) });
+      vus.add(cle); total += m; details.push(`${dateFR(dPay)} : ${eur(m)}${c.pj ? ' (pièce jointe)' : ''}`); paiements.push({ date: dPay, montant: m, texte: String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140) });
     }
-    if (total > 1 && total < restant(f) - 1) rapport.partielsTrello.push({ id: f.id, facture: f.invoice_number, montantTrello: total, details, paiements: paiements.sort((a, b) => (a.date < b.date ? -1 : 1)) });
+    if (total > 1 && total < Number(f.amount) - 1 && total > Number(f.amount) - restant(f) + 0.5) rapport.partielsTrello.push({ id: f.id, facture: f.invoice_number, montantTrello: total, details, paiements: paiements.sort((a, b) => (a.date < b.date ? -1 : 1)) });
   }
   // H. Avoirs ↔ factures (15/10/2026, demande Lina : « même raisonnement que F6336 pour
   // tous les avoirs »). 1) lien Pennylane (credited_invoice) ; 2) sinon contexte : même

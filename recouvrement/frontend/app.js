@@ -1685,8 +1685,12 @@ function financeContactHtml(inv){
 function financePaiementPartiel(inv){
   const p=inv&&financePartielsTrello.get(String(inv.id)); if(!p||!(Number(p.montant)>0))return null;
   const ttc=Number(inv.amountTtc)||0; const restePl=Number(inv._restePennylane!=null?inv._restePennylane:inv.remainingAmountTtc)||0;
-  const reste=Math.round((restePl-Number(p.montant))*100)/100; if(!(reste>0.5))return null;
-  return {regle:Math.round((ttc-reste)*100)/100,reste,ttc,details:p.details||[],paiements:p.paiements||[],dejaPl:Math.round((ttc-restePl)*100)/100,late:(inv.daysLate||0)>0};
+  // (08/12/2026, F1111) Les virements notés dans Trello sont souvent AUSSI enregistrés dans Pennylane : on ne les
+  // additionne pas. Déjà payé = le plus grand des deux (Trello = historique complet des virements reçus ;
+  // Pennylane peut en avoir plus, ou moins s'il n'est pas encore rapproché).
+  const dejaPl=Math.round((ttc-restePl)*100)/100, trello=Math.round(Number(p.montant)*100)/100;
+  const regle=Math.max(dejaPl,trello); const reste=Math.round((ttc-regle)*100)/100; if(!(reste>0.5)||!(trello>dejaPl+0.5))return null;
+  return {regle,reste,ttc,details:p.details||[],paiements:p.paiements||[],dejaPl,trello,late:(inv.daysLate||0)>0};
 }
 // (07/12/2026) Fiche : suivi du paiement partiel. L'échéancier prévu est gardé et situé : les paiements
 // réels (Pennylane puis Trello, par date) couvrent les échéances dans l'ordre. Puis l'historique des
@@ -1695,8 +1699,8 @@ function financePaiementPartiel(inv){
 function financeSituerPartiel(inv,pp){
   pp=pp||financePaiementPartiel(inv); if(!pp)return null;
   const ac=((inv._acomptesPennylane&&inv._acomptesPennylane.acomptes)||(inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]).filter((a)=>a.type!=='reste'&&a.montant!=null);
-  // paiements dans l'ordre : déjà dans Pennylane (sans date connue) puis ceux de Trello
-  const flux=[]; if(pp.dejaPl>0.5)flux.push({date:null,montant:pp.dejaPl}); for(const p of pp.paiements)flux.push(p);
+  const flux=pp.paiements.map((p)=>({date:p.date,montant:Number(p.montant)})); // virements notés dans Trello, par date
+  if(pp.dejaPl-pp.trello>0.5)flux.unshift({date:null,montant:Math.round((pp.dejaPl-pp.trello)*100)/100}); // payé en plus, connu de Pennylane seul
   // échéancier prévu, situé
   let dispo=flux.map((p)=>({date:p.date,m:Number(p.montant)}));
   const sit=ac.map((a)=>{ let du=Number(a.montant); let couvertLe=null;
