@@ -171,7 +171,7 @@ function paiementsEcheances(commentaires) {
     const iso = dateIsoFR(m[2], m[3], m[4]); if (!iso) continue;
     for (const f of m[1].matchAll(/(\d{1,2})\s*\/\s*(\d{1,2})/g)) { const n = Number(f[1]), sur = Number(f[2]); if (n >= 1 && sur >= n && sur <= 60) out.push({ n, m: sur, date: iso, le: c.date }); }
   }
-  return out.filter((p) => !p.annule).map(({ n, m, date }) => ({ n, m, date }));
+  return out.filter((p) => !p.annule).map(({ n, m, date, le }) => ({ n, m, date, le })); // le = date du commentaire
 }
 // Plan de prélèvement d'après les commentaires GCL d'une carte (du plus ancien au plus récent).
 function planGcl(commentaires) {
@@ -1037,6 +1037,13 @@ function construireRapportComplet(db) {
       // (07/12/2026) « virement reçu » noté après la promesse : promesse tenue. Pour les factures en
       // plusieurs échéances, la promesse est rattachée à une échéance côté écran (financeRangPromesse).
       if (best && !multiEch && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)))) best = null;
+      // (08/12/2026, CIRAD) Échéance notée réglée par la compta (« 1/2 le 10/08/2026 ») APRÈS la promesse ou
+      // l'avis de virement : promesse tenue. Si la promesse cite son échéance (« avis de virement 1/2 »),
+      // il faut que ce soit celle-là.
+      if (best) { const rang = [...String(best.texte).matchAll(/(\S+\s+)?\b(\d{1,2})\s*\/\s*(\d{1,2})\b(?!\s*\/)/g)]
+          .filter((x) => !/^(le|du|au|avant|ce|d['’]ici|jusqu['’]au|pour)\s/i.test(x[1] || '') && Number(x[2]) <= Number(x[3]) && Number(x[3]) <= 24).map((x) => [x[0], x[2], x[3]])[0] || [];
+        const payees = [...vus].flatMap((id) => paiementsEcheances(tousComms.get(id) || [])).filter((p) => p.le > best.date);
+        if (payees.some((p) => !rang[1] || (p.n === Number(rang[1]) && p.m === Number(rang[2])))) best = null; }
       if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
