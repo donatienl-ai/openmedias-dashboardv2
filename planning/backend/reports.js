@@ -568,6 +568,14 @@ function setupReports(db) {
     // Démarrage en cours de semaine : fige tout de suite les objectifs de la période en cours
     // (marqués « partiel »), sans rien envoyer, dès que Trello est chargé.
     setTimeout(() => { try { recouvrementV2.preparerAujourdhui(); } catch (e) { console.warn('[RECOUVREMENT v2] démarrage :', e.message); } }, 10 * 60 * 1000).unref();
+    // (08/12/2026) Rattrapage du mail du matin : un redéploiement entre 9 h et la fin des essais (Trello pas
+    // encore chargé) faisait perdre le mail du jour. Au démarrage, en semaine entre 9 h 05 et 18 h (Paris),
+    // on le relance : s'il est déjà parti, l'anti-doublon l'ignore. (Un démarrage à 18 h passées n'envoie rien.)
+    setTimeout(() => { try {
+      const hm = new Intl.DateTimeFormat('fr-FR', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date()).replace(':', '');
+      const jsP = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Paris' })).getDay();
+      if (jsP >= 1 && jsP <= 5 && hm >= '0905' && hm < '1800') recouvrementV2.executer({ type: 'matin' });
+    } catch (e) { console.warn('[RECOUVREMENT v2] rattrapage :', e.message); } }, 11 * 60 * 1000).unref();
   } catch (e) { console.error('[RECOUVREMENT v2] initialisation :', e.message); }
 
   // Test unique demandé par Lina le 05/11/2026 : envoyé à elle seule, une seule fois.
