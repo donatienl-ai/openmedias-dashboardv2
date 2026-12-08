@@ -33,7 +33,13 @@ function analyserCommentaireRelance(texte) {
   // (07/12/2026, F7529) Consigne envoyée par nous au client (« merci de nous transmettre l'avis de
   // virement », « veuillez trouver ci-joint la facture ») : ce n'est pas une promesse du client.
   const consigne = /merci de (bien vouloir )?nous (transmettre|envoyer|faire parvenir|adresser)|veuillez trouver ci-?joint (la|notre) facture|pourriez-vous|pouvez-vous nous/i.test(t);
-  const promesse = !consigne && (avis || (!/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis) && /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i.test(t)));
+  // (08/12/2026) Doute ou négation DANS la phrase de la promesse (« je pense qu'il ne payera pas »,
+  // « quand penses-tu qu'il paiera le solde ? ») : pas une promesse. Le reste du mail n'est pas regardé.
+  const RE_PROMESSE = /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i;
+  const mp = RE_PROMESSE.exec(t);
+  const phraseP = mp ? t.slice(Math.max(t.lastIndexOf('\n', mp.index), t.lastIndexOf('. ', mp.index), 0), (() => { const k = t.slice(mp.index).search(/[.\n?]/); return k < 0 ? t.length : mp.index + k + 1; })()) : '';
+  const douteNeg = /\bne\s+(\S+\s+)?(payera|paiera|r[ée]glera|va|fera)\s+(pas|jamais)|\bn['’]\s?(a|va|fera)\s+pas|\bjamais\b|quand\s+(penses?|pensez|crois|croyez)|\?\s*$/i;
+  const promesse = !consigne && (avis || (!!mp && !douteNeg.test(phraseP.trim()) && !/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis)));
   let datePromesse = null;
   if (promesse && !avis) { const m = t.match(/(?:le|au|avant le|pour le|d'ici le)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i); if (m) { const now = new Date(); let y = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : now.getFullYear(); const mo = Number(m[2]); if (!m[3] && mo < now.getMonth() + 1 - 6) y += 1; if (mo >= 1 && mo <= 12 && Number(m[1]) >= 1 && Number(m[1]) <= 31) datePromesse = `${y}-${String(mo).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; } }
   if (promesse && !avis && !datePromesse) { // (07/12/2026) « vendredi 4 décembre »
