@@ -1418,30 +1418,36 @@ function financeResteOuvert(inv){ const r=Number(inv.remainingAmountTtc!=null?in
 // quand elle a été faite (la première pas encore réglée à cette date). Quand CETTE échéance est
 // réglée, la promesse est tenue et ne s'affiche plus : on suit l'échéance suivante normalement
 // (relance, quinzaine, nouvelle promesse…). Échéance réglée sans date connue = réglée avant.
-function financeRangPromesse(inv,dateCom){
+// (08/12/2026) L'échéance visée se lit d'abord dans la promesse : numéro cité (« avis de virement 2/4 »), sinon
+// montant annoncé égal à une échéance encore due à cette date ; à défaut, la première échéance due à cette date.
+function financeRangPromesse(inv,dateCom,p){
   const ac=financeAcomptesAuto(inv).filter((a)=>a.type!=='reste'); if(ac.length<2)return null;
   const jour=String(dateCom||'').slice(0,10);
-  const i=ac.findIndex((a)=>!(a.etat==='soldee'&&(!a.payeLe||String(a.payeLe).slice(0,10)<jour)));
+  const due=(a)=>!(a.etat==='soldee'&&(!a.payeLe||String(a.payeLe).slice(0,10)<jour));
+  let i=-1;
+  if(p&&Array.isArray(p.rang)&&Number(p.rang[1])===ac.length&&ac[Number(p.rang[0])-1])i=Number(p.rang[0])-1;
+  if(i<0&&p&&p.montant>0)i=ac.findIndex((a)=>due(a)&&Math.abs((Number(a.montant)||0)-p.montant)<=1);
+  if(i<0)i=ac.findIndex(due);
   if(i<0)return {rang:null,total:ac.length,tenue:true};
   return {rang:i+1,total:ac.length,tenue:ac[i].etat==='soldee'};
 }
-function financePromesseTenue(inv,dateCom){ const r=financeRangPromesse(inv,dateCom); return !!(r&&r.tenue); }
+function financePromesseTenue(inv,dateCom,p){ const r=financeRangPromesse(inv,dateCom,p); return !!(r&&r.tenue); }
 // (07/12/2026) Litiges (stand-by Forbes) et douteux (procédures) : jamais dans « Promesse de paiement ».
 const FINANCE_HORS_PROMESSE=['litige','douteux','report_projet','pas_de_date_tournage']; // (07/12/2026) pauses : la pause l'emporte sur la promesse // report projet aussi ; « Pas de date de tournage » reste dans le filtre
 // Promesse « courante » : la dernière, pas encore tenue (sert aussi au badge « Promesse non tenue »).
-function financePromesseCourante(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; if(inv.statutManuelLe&&inv._statutOrigine!=='promesse_paiement'&&String(inv.statutManuelLe)>String(p.date))return null; /* situation changée à la main après la promesse */ return p; }
-// (07/12/2026) Promesse « d'actualité » : avis de virement reçu (jusqu'à « Soldée le » / « virement reçu »),
-// promesse datée tant que la date n'est pas passée, promesse sans date pendant 7 jours. Au-delà,
-// elle sort du statut et du filtre « Promesse de paiement » ; la facture reprend son suivi normal.
-function financePromesseActive(inv){ const p=financePromesseCourante(inv); if(!p)return null; if(p.avis)return p; const auj=financeIsoJour(new Date());
-  if(p.dp)return String(p.dp).slice(0,10)>=auj?p:null;
-  return (Date.now()-new Date(p.date).getTime())<=FINANCE_DELAI_RELANCE_JOURS*86400000?p:null; }
+function financePromesseCourante(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date,p))return null; if(inv.statutManuelLe&&inv._statutOrigine!=='promesse_paiement'&&String(inv.statutManuelLe)>String(p.date))return null; /* situation changée à la main après la promesse */ return p; }
+// (08/12/2026) Promesse « d'actualité » : elle reste dans « Promesse de paiement » jusqu'à la mise à jour du solde —
+// « virement reçu », « Soldée le », « n/m le JJ/MM » pour l'échéance visée, échéance réglée dans Pennylane —
+// ou jusqu'à une nouvelle relance (la promesse n'a pas été tenue, côté serveur). Promesse datée : jusqu'à sa
+// date, puis « Promesse non tenue » et retour au suivi normal.
+function financePromesseActive(inv){ const p=financePromesseCourante(inv); if(!p)return null; if(p.avis||!p.dp)return p;
+  return String(p.dp).slice(0,10)>=financeIsoJour(new Date())?p:null; }
 function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'&&!FINANCE_HORS_PROMESSE.includes(inv.internalStatus)); }
 function financePromesseNonTenue(inv){ const p=financePromesseCourante(inv); return !!p&&!p.avis&&!!p.dp&&String(p.dp).slice(0,10)<financeIsoJour(new Date()); }
 function financePromesseHtml(inv){
   const p=financePromesseCourante(inv); if(!p)return ''; if(!financePromesseActive(inv)&&!financePromesseNonTenue(inv))return ''; // promesse sans date expirée : plus affichée
   const le=formatDateFR(String(p.date).slice(0,10)); const qui=p.a?' · '+financeEscHtml(p.a):''; const titre=financeEscHtml(p.texte||'');
-  const r=financeRangPromesse(inv,p.date); const ech=r&&r.rang?` · échéance ${r.rang}/${r.total}`:'';
+  const r=financeRangPromesse(inv,p.date,p); const ech=(p.montant>0?` · ${fmtCA(p.montant)}`:'')+(r&&r.rang?` · échéance ${r.rang}/${r.total}`:'');
   if(p.avis)return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Avis de virement reçu le ${le}${ech} · en attente de confirmation${qui}</div>`;
   if(financePromesseNonTenue(inv))return `<div title="${titre}" style="font-size:11px;margin-top:2px"><span style="display:inline-block;padding:1px 6px;border-radius:999px;background:var(--red-dim);color:#dc2626;font-weight:600">Promesse non tenue</span> <span style="color:var(--text-muted)">paiement annoncé le ${formatDateFR(String(p.dp).slice(0,10))} (promesse du ${le}${ech})${qui}</span></div>`;
   return `<div title="${titre}" style="font-size:11px;color:#0d9488;margin-top:2px">Promesse du ${le}${ech}${p.dp?' · paiement annoncé le '+formatDateFR(String(p.dp).slice(0,10)):''}${qui}</div>`;

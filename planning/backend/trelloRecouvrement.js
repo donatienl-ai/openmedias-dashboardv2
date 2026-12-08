@@ -33,7 +33,13 @@ function analyserCommentaireRelance(texte) {
   // (07/12/2026, F7529) Consigne envoyée par nous au client (« merci de nous transmettre l'avis de
   // virement », « veuillez trouver ci-joint la facture ») : ce n'est pas une promesse du client.
   const consigne = /merci de (bien vouloir )?nous (transmettre|envoyer|faire parvenir|adresser)|veuillez trouver ci-?joint (la|notre) facture|pourriez-vous|pouvez-vous nous/i.test(t);
-  const promesse = !consigne && (avis || (!/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis) && /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i.test(t)));
+  // (08/12/2026) Doute ou négation DANS la phrase de la promesse (« je pense qu'il ne payera pas »,
+  // « quand penses-tu qu'il paiera le solde ? ») : pas une promesse. Le reste du mail n'est pas regardé.
+  const RE_PROMESSE = /s'?en occupe|va (r[ée]gler|payer|faire le virement|virer|proc[ée]der)|virement (pr[ée]vu|programm|en cours|sera|part)|(r[èe]glement|paiement) (pr[ée]vu|programm|en cours)|en cours de paiement|r[ée]glera|paiera|payera|fai[ts]? le virement|fera le virement|virement (demain|ce jour|cette semaine|lundi|mardi|mercredi|jeudi|vendredi)/i;
+  const mp = RE_PROMESSE.exec(t);
+  const phraseP = mp ? t.slice(Math.max(t.lastIndexOf('\n', mp.index), t.lastIndexOf('. ', mp.index), 0), (() => { const k = t.slice(mp.index).search(/[.\n?]/); return k < 0 ? t.length : mp.index + k + 1; })()) : '';
+  const douteNeg = /\bne\s+(\S+\s+)?(payera|paiera|r[ée]glera|va|fera)\s+(pas|jamais)|\bn['’]\s?(a|va|fera)\s+pas|\bjamais\b|quand\s+(penses?|pensez|crois|croyez)|\?\s*$/i;
+  const promesse = !consigne && (avis || (!!mp && !douteNeg.test(phraseP.trim()) && !/virement (de [\d\s.,]+ ?€ )?(bien )?re[çc]u|r[ée]gl[ée] le \d/i.test(sansAvis)));
   let datePromesse = null;
   if (promesse && !avis) { const m = t.match(/(?:le|au|avant le|pour le|d'ici le)\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i); if (m) { const now = new Date(); let y = m[3] ? Number(m[3].length === 2 ? '20' + m[3] : m[3]) : now.getFullYear(); const mo = Number(m[2]); if (!m[3] && mo < now.getMonth() + 1 - 6) y += 1; if (mo >= 1 && mo <= 12 && Number(m[1]) >= 1 && Number(m[1]) <= 31) datePromesse = `${y}-${String(mo).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; } }
   if (promesse && !avis && !datePromesse) { // (07/12/2026) « vendredi 4 décembre »
@@ -171,7 +177,7 @@ function paiementsEcheances(commentaires) {
     const iso = dateIsoFR(m[2], m[3], m[4]); if (!iso) continue;
     for (const f of m[1].matchAll(/(\d{1,2})\s*\/\s*(\d{1,2})/g)) { const n = Number(f[1]), sur = Number(f[2]); if (n >= 1 && sur >= n && sur <= 60) out.push({ n, m: sur, date: iso, le: c.date }); }
   }
-  return out.filter((p) => !p.annule).map(({ n, m, date }) => ({ n, m, date }));
+  return out.filter((p) => !p.annule).map(({ n, m, date, le }) => ({ n, m, date, le })); // le = date du commentaire
 }
 // Plan de prélèvement d'après les commentaires GCL d'une carte (du plus ancien au plus récent).
 function planGcl(commentaires) {
@@ -1032,11 +1038,25 @@ function construireRapportComplet(db) {
           if (!c.date || /^\[Pi[èe]ce jointe/.test(c.texte || '') || c.date.slice(0, 10) < String(f.date_emission || '')) continue;
           const n = numerosDans(c.texte); if (n.size && !n.has(num)) continue;
           const an = analyserCommentaireRelance(c.texte); if (!an.promesse) continue;
-          if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) };
+          if (!best || c.date > best.date) best = { date: c.date, dp: an.datePromesse || null, avis: !!an.avis, a: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')),
+            montant: montantPaiement(c.texte) || null, brut: String(c.texte) }; // (08/12/2026) montant annoncé → échéance visée
         } }
       // (07/12/2026) « virement reçu » noté après la promesse : promesse tenue. Pour les factures en
       // plusieurs échéances, la promesse est rattachée à une échéance côté écran (financeRangPromesse).
       if (best && !multiEch && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date > best.date && estVirementRecu(c.texte, null)))) best = null;
+      // (08/12/2026, CIRAD) Échéance notée réglée par la compta (« 1/2 le 10/08/2026 ») APRÈS la promesse ou
+      // l'avis de virement : promesse tenue. Si la promesse cite son échéance (« avis de virement 1/2 »),
+      // il faut que ce soit celle-là.
+      if (best) { const rang = [...String(best.brut).matchAll(/(\S+\s+)?\b(\d{1,2})\s*\/\s*(\d{1,2})\b(?!\s*\/)/g)]
+          .filter((x) => !/^(le|du|au|avant|ce|d['’]ici|jusqu['’]au|pour)\s/i.test(x[1] || '') && Number(x[2]) <= Number(x[3]) && Number(x[3]) <= 24).map((x) => [x[0], x[2], x[3]])[0] || [];
+        const payees = [...vus].flatMap((id) => paiementsEcheances(tousComms.get(id) || [])).filter((p) => p.le > best.date);
+        if (payees.some((p) => !rang[1] || (p.n === Number(rang[1]) && p.m === Number(rang[2])))) best = null; }
+      // (08/12/2026) Relance faite un jour suivant la promesse (après la date promise s'il y en a une) et qui n'en
+      // est pas une nouvelle : promesse non tenue, la facture reprend son suivi normal. Notre réponse le jour même
+      // (« merci, nous restons dans l'attente de l'avis ») ne compte pas.
+      if (best && [...vus].some((id) => (tousComms.get(id) || []).some((c) => c.date.slice(0, 10) > best.date.slice(0, 10) && (!best.dp || c.date.slice(0, 10) > best.dp) && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && (() => { const x = analyserCommentaireRelance(c.texte); return x.relance && !x.promesse; })()))) best = null;
+      if (best) { const r = [...String(best.brut).matchAll(/(\S+\s+)?\b(\d{1,2})\s*\/\s*(\d{1,2})\b(?!\s*\/)/g)].filter((x) => !/^(le|du|au|avant|ce|d['’]ici|jusqu['’]au|pour)\s/i.test(x[1] || '') && Number(x[2]) <= Number(x[3]) && Number(x[3]) <= 24)[0];
+        if (r) best.rang = [Number(r[2]), Number(r[3])]; delete best.brut; }
       if (best) rapport.promesses.push(Object.assign({ id: f.id }, best)); }
     { const cartesGcl = []; const vus = new Set();
       for (const { carte } of entrees) { if (carte.closed || vus.has(carte.id)) continue; vus.add(carte.id);
