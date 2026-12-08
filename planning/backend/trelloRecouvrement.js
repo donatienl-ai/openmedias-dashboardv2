@@ -746,7 +746,7 @@ function construireRapportComplet(db) {
       if (vus.has(cle)) continue;
       vus.add(cle); total += m; details.push(`${dateFR(dPay)} : ${eur(m)}${c.pj ? ' (pièce jointe)' : ''}`); paiements.push({ date: dPay, montant: m, texte: String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140) });
     }
-    if (total > 1 && total < Number(f.amount) - 1 && total > Number(f.amount) - restant(f) + 0.5) rapport.partielsTrello.push({ id: f.id, facture: f.invoice_number, montantTrello: total, details, paiements: paiements.sort((a, b) => (a.date < b.date ? -1 : 1)) });
+    if (total > 1 && total < Number(f.amount) - 1) rapport.partielsTrello.push({ id: f.id, facture: f.invoice_number, montantTrello: total, details, paiements: paiements.sort((a, b) => (a.date < b.date ? -1 : 1)) });
   }
   // H. Avoirs ↔ factures (15/10/2026, demande Lina : « même raisonnement que F6336 pour
   // tous les avoirs »). 1) lien Pennylane (credited_invoice) ; 2) sinon contexte : même
