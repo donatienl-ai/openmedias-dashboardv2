@@ -1985,6 +1985,7 @@ document.getElementById('modal-body').innerHTML=`
 <div style="font-size:12px;color:var(--text-muted);margin-top:2px">${inv.contactName?`${inv.contactName} · `:''}${inv.contactEmail||inv.customerEmail||''}${(inv.contactPhone||inv.customerPhone)?` · ${inv.contactPhone||inv.customerPhone}`:''}</div>
 </div>
 </div>
+${financeFacturesClientHtml(inv)}
 <!-- (07/12/2026) Échéances juste sous le nom et les coordonnées du client : on voit tout de suite où en est la facture -->
 <div class="finance-detail-section">
 <div class="form-label">Échéances de paiement</div>
@@ -2004,8 +2005,7 @@ ${newInstallmentStatusPillHtml}
 </div>
 <div class="finance-detail-section">
 <div class="form-group" style="margin-bottom:8px">
-${financeClientSnapshotHtml(inv)}
-${financeFacturesProjetHtml(inv)}
+${financeFacturesClientHtml(inv)?'':financeClientSnapshotHtml(inv)+financeFacturesProjetHtml(inv)} <!-- (08/12/2026) remplacés par « Toutes les factures du client » -->
 </div>
 <div style="display:flex;gap:18px;flex-wrap:wrap;font-size:12px;margin-bottom:10px">
 <div><div class="form-label">Émission</div>${formatDateFR(inv.dateEmission)}</div>
@@ -2055,6 +2055,54 @@ const lignes=autres.map((i)=>{ const solde=reste(i)<=1||i.internalStatus==='sold
 <span style="color:${solde?'var(--green)':'var(--accent)'};font-weight:600">${solde?'Soldée':'reste '+fmtCA(reste(i))}</span>
 <button type="button" class="btn-secondary" style="margin-left:auto;padding:4px 10px;font-size:12px" onclick="viewFinanceInvoicePdf('${financeEscHtml(i.id)}')">📄 PDF</button></div>`; }).join('');
 return `<div class="finance-detail-section"><div class="form-label">Autres factures du projet (même carte Trello)</div>${lignes}<div style="font-size:11px;color:var(--text-muted);margin-top:4px">Chaque facture garde ses propres échéances et son reste dû.</div></div>`;
+}
+// (08/12/2026, Arrivelec) Bloc « Toutes les factures du client » : une ligne par facture (état, n° + projet, échéance,
+// reste / TTC), le même bloc sur toutes les factures du client (regroupées par client Pennylane, pas par carte Trello).
+// Ouvertes d'abord, puis les 2 soldées les plus récentes ; les autres soldées repliées. Annulées et avoirs : hors bloc.
+const FINANCE_ETIQ_NON_MEDIA=/^(sold[ée]e|\d+\s*\/\s*\d+\s*pay[ée]|r[èe]glement|gcl|cgl|client douteux|cl[ôo]ture|report projet|annulation|litige|impay|upsell|d[ée]calage|remboursement|attestation|doublon|reste d[uû]|\d+e?me facture|replanification|reprogrammation|pas de date)/i;
+function financeProjetDe(inv){ const e=(financeEtiquettes.get(String(inv.id))||[]).map((x)=>String(x.n||'')).find((n)=>n&&!FINANCE_ETIQ_NON_MEDIA.test(n.trim())); return e?e.replace(/\s*-\s*(article|print|podcast|immersion)$/i,''):''; }
+function financeMoisFR(d){ if(!d)return ''; const m=['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.']; const x=String(d).slice(0,10).split('-'); return x.length===3?`${m[Number(x[1])-1]} ${x[0]}`:''; }
+function financeEtatClientLigne(inv){
+  const e=financeEtapeDe(inv), sit=financeSituationDe(inv), j=inv.daysLate||0;
+  if(e==='solde')return ['Soldée','#15803D','#DCFCE7'];
+  if(sit==='litige')return ['Litige','#B91C1C','#FEE2E2']; if(sit==='douteux')return ['Douteux','#7C2D12','#FFEDD5'];
+  if(sit==='report')return ['Report projet','#92400E','#FEF3C7']; if(sit==='pdt')return ['Pas de date de tournage','#92400E','#FEF3C7'];
+  if(sit==='promesse')return ['Promesse','#1D4ED8','#DBEAFE'];
+  if(j>0)return [`En retard · ${j} j`,'#B91C1C','#FEE2E2'];
+  if(e==='relance')return ['Relancé','#1D4ED8','#DBEAFE']; if(e==='a_relancer')return ['À relancer','#B45309','#FEF3C7'];
+  return ['À venir','#334155','#F1F5F9'];
+}
+function financeFacturesClientHtml(inv){
+  if(!inv||inv.customerId==null)return '';
+  const reste=(i)=>Number(i.remainingAmountTtc!=null?i.remainingAmountTtc:(i.remainingAmount||0))||0;
+  const ttc=(i)=>Number(i.amountTtc!=null?i.amountTtc:i.amount)||0;
+  const toutes=financeInvoicesCache.filter((i)=>i.customerId===inv.customerId&&ttc(i)>0&&!['cancelled','draft','credit_note','archived'].includes(i.status)&&financeEtapeDe(i)!=='annule');
+  if(toutes.length<2)return '';
+  const soldee=(i)=>financeEtapeDe(i)==='solde'||reste(i)<=1;
+  const ouvertes=toutes.filter((i)=>!soldee(i)).sort((a,b)=>(b.daysLate||0)-(a.daysLate||0)||String(a.deadline||'').localeCompare(String(b.deadline||'')));
+  const soldees=toutes.filter(soldee).sort((a,b)=>String(b.dateEmission||'').localeCompare(String(a.dateEmission||'')));
+  const enRetard=ouvertes.filter((i)=>(i.daysLate||0)>0).length;
+  const totalReste=ouvertes.reduce((s,i)=>s+reste(i),0), totalPaye=toutes.reduce((s,i)=>s+Math.max(0,ttc(i)-reste(i)),0);
+  const rel=toutes.map((i)=>financeDerniereRelance(i)).filter((d)=>d&&!d.promesse).map((d)=>String(d.date)).sort().pop();
+  const col='grid-template-columns:minmax(0,124px) minmax(0,1fr) 78px 96px';
+  const ligne=(i)=>{ const [lib,c,bg]=financeEtatClientLigne(i); const moi=String(i.id)===String(inv.id); const so=soldee(i);
+    const ech=so?'—':(i.retardEcheanceDue||((financeAcomptesAuto(i).find((a)=>a.etat!=='soldee')||{}).date)||i.deadline||'');
+    const proj=[financeProjetDe(i),i.dateEmission?'émise '+financeMoisFR(i.dateEmission):''].filter(Boolean).join(' · ');
+    return `<div style="display:grid;${col};gap:10px;align-items:center;padding:9px 14px;border-bottom:1px solid var(--border);${moi?'background:var(--accent-dim);box-shadow:inset 3px 0 0 var(--accent)':''}">
+<span style="justify-self:start;font-size:11px;font-weight:600;color:${c};background:${bg};border-radius:999px;padding:3px 8px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${financeEscHtml(lib)}">${financeEscHtml(lib)}</span>
+<div style="min-width:0"><div>${moi?`<strong>${financeEscHtml(i.invoiceNumber||'')}</strong> <span style="color:var(--text-dim);font-size:11px">(cette facture)</span>`:`<a href="#" onclick="event.preventDefault();openFinanceInvoiceDetail('${financeEscHtml(i.id)}')" style="font-weight:700">${financeEscHtml(i.invoiceNumber||'')}</a>`}</div><div style="color:var(--text-dim);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${financeEscHtml(proj)}</div></div>
+<span style="text-align:right;font-size:12px;color:${!so&&(i.daysLate||0)>0?'#B91C1C':'var(--text-dim)'}">${ech&&ech!=='—'?formatDateFR(String(ech).slice(0,10)):'—'}</span>
+<div style="text-align:right"><div style="font-weight:700;font-size:12px;${so?'color:var(--green)':''}">${so?'0 €':fmtCA(reste(i))}</div><div style="color:var(--text-muted);font-size:11px">${fmtCA(ttc(i))}</div></div></div>`; };
+  const visibles=[...ouvertes,...soldees.slice(0,2)], repliees=soldees.slice(2);
+  return `<div class="finance-detail-section"><div style="border:1px solid var(--border);border-radius:12px;overflow:hidden">
+<div style="padding:12px 14px;background:var(--accent-dim);border-bottom:1px solid var(--border)">
+<div style="font-size:11px;font-weight:700;letter-spacing:0.5px;color:var(--accent);text-transform:uppercase">Toutes les factures du client</div>
+<div style="font-size:12px;margin-top:3px"><strong>${toutes.length} factures</strong> · ${ouvertes.length} ouverte${ouvertes.length>1?'s':''} · reste dû total <strong>${fmtCA(totalReste)}</strong>${enRetard?` · <span style="color:#B91C1C;font-weight:600">dont ${enRetard} en retard</span>`:''}</div></div>
+<div style="display:grid;${col};gap:10px;padding:6px 14px;font-size:11px;color:var(--text-dim);border-bottom:1px solid var(--border)"><span>État</span><span>Facture · projet</span><span style="text-align:right">Échéance</span><span style="text-align:right">Reste / TTC</span></div>
+${visibles.map(ligne).join('')}
+${repliees.length?`<details><summary style="padding:9px 14px;cursor:pointer;color:var(--accent);font-size:12px;font-weight:600;border-bottom:1px solid var(--border)">+ ${repliees.length} facture${repliees.length>1?'s':''} soldée${repliees.length>1?'s':''} plus ancienne${repliees.length>1?'s':''}</summary>${repliees.map(ligne).join('')}</details>`:''}
+<div style="padding:8px 14px;display:flex;gap:16px;flex-wrap:wrap;font-size:11px;color:var(--text-dim)">${rel?`<span>Dernière relance du client : <strong style="color:var(--text)">${formatDateFR(rel.slice(0,10))}</strong></span>`:''}<span>Payé depuis le début : <strong style="color:var(--text)">${fmtCA(totalPaye)}</strong></span></div>
+</div></div>`;
 }
 function financeClientSnapshotHtml(inv){
 if(!inv.customerId)return '';
