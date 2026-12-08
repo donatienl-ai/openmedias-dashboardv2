@@ -749,7 +749,11 @@ function construireRapportComplet(db) {
       // acompte … reste dû 2.652,00 € ». Le crédit imputé compte comme un paiement : il couvre le 1er acompte
       // et se reporte sur les suivants.
       { const cr = creditImpute(c.texte, Number(f.amount));
-        if (cr && c.date.slice(0, 10) >= String(f.date_emission) && numerosDans(c.texte).has(num)) {
+        const citesC = numerosDans(c.texte);
+        // plusieurs factures citées (« F7403 soldée par le trop payé … crédit à reporter sur F7460 ») : seulement celle
+        // qui reçoit le crédit (« sur … F7460 », « F7460 > »)
+        const cible = citesC.size === 1 || new RegExp('(\\bsur\\b|report|imput)[^\\n]{0,60}' + num + '|' + num + '\\s*>', 'i').test(c.texte);
+        if (cr && c.date.slice(0, 10) >= String(f.date_emission) && citesC.has(num) && cible) {
           const cle = `credit|${cr}`; if (!vus.has(cle)) { vus.add(cle); total += cr; details.push(`${dateFR(c.date)} : ${eur(cr)} (crédit reporté)`); paiements.push({ date: c.date.slice(0, 10), montant: cr, credit: true, texte: String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140) }); }
           continue; } }
       if (!estPaiement(c.texte) || c.date.slice(0, 10) < String(f.date_emission)) continue;
