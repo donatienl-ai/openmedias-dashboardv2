@@ -655,6 +655,9 @@ function construireRapportComplet(db) {
   // Paiement annoncé : formulations positives seulement (« Soldée le », « virement reçu »…).
   const estPaiement = (t) => /sold[ée]e?\s+le|virements?\b[^\n]{0,40}\b(re[çc]u|fait|effectu)|r[ée]gl[ée]e?\s+le|pay[ée]e?\s+le|encaiss[ée]e?\s+le/i.test(t)
     && !/\bn['’]?\s?(est|a|ont)\s+(toujours\s+)?pas|pas\s+(encore\s+)?(r[ée]gl|pay|re[çc]u)|pourquoi|toujours pas|\b(demand|relanc|attend|en attente|pr[ée]vu|promet|promesse|va\s+(payer|r[ée]gler|faire|envoyer))/i.test(t)
+    // (08/12/2026) paiement à venir ou seulement annoncé : « sera réglée le 15/07 », « si vous pouvez effectuer le virement »,
+    // « dès le premier versement effectué », « avis de virement reçu » (pas encore confirmé), « il manque 20 € », « trop versé »
+    && !/\bser(a|ont)\b|pourr(a|ez|iez)|pouvez|\bsi\s+(vous|le|la|elle|il)\b|d[èe]s\s+(le|la|que|r[ée]ception)|une\s+fois|lorsque|(avis|preuve|justificatif)\s+de\s+virement|il\s+manque|trop\s+vers/i.test(t)
     && !/^\[Pièce jointe « [^»]*(facture|avoir|devis|bdc|bon de commande)/i.test(t);
   const montantDans = (t) => montantPaiement(t);
   const eur = (n) => `${Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} €`;
