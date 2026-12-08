@@ -498,6 +498,11 @@ function financeAppliquerRestesReels(){
         ajout(inv,`Reste dû réel : ${fmtCA(reel)} (Pennylane ${fmtCA(pl)} − avoir ${nums} ${fmtCA(totAv)} pas encore rapproché dans Pennylane).`);
       }
     }
+    // (08/12/2026) Paiements partiels notés dans Trello (virements reçus pas encore rapprochés dans Pennylane) :
+    // le restant dû affiché (liste, fiche, encours) est mis à jour, Pennylane reste noté sur la fiche.
+    { const pp=financePaiementPartiel(inv); const cur=Number(inv.remainingAmountTtc)||0;
+      if(pp&&pp.reste<cur-0.5){ inv._resteReel={pennylane:pl,avoirs:totAv,reel:pp.reste,nums,trello:true}; setReste(pp.reste);
+        ajout(inv,`Reste dû : ${fmtCA(pp.reste)} d'après les virements notés dans Trello (${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}) ; Pennylane affiche encore ${fmtCA(pl)} : paiements à rapprocher dans Pennylane.`); } }
     if((inv.internalStatus||'')==='solde' && (Number(inv.remainingAmountTtc)||0)>1){
       // Soldée d'après Trello (paiement / avoir / clôture notés sur la carte, plus récents
       // que Pennylane) : la mise à jour la plus récente l'emporte → reste dû réel 0 €, et
@@ -1986,7 +1991,7 @@ ${financeFacturesProjetHtml(inv)}
 <div><div class="form-label">Montant HT</div>${fmtCA(Math.abs(Number(inv.amountHt)||0))}</div>
 <div><div class="form-label">Montant TTC</div>${fmtCA(Math.abs(Number(inv.amountTtc)||0))}</div>
 <div><div class="form-label">Restant dû HT</div>${fmtCA(Math.abs(Number(inv.remainingAmountHt)||0))}</div>
-<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong>${(()=>{ const pp=financePaiementPartiel(inv); return pp?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">Pennylane · ${fmtCA(pp.reste)} d'après Trello</div>`:''; })()}</div>
+<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong>${(()=>{ const pp=financePaiementPartiel(inv); return pp?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">d'après Trello · Pennylane : ${fmtCA(inv._restePennylane)}</div>`:''; })()}</div>
 </div>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <button class="btn-secondary" onclick="viewFinanceInvoicePdf('${id}')">📄 Voir le PDF</button>
