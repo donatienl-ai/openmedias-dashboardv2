@@ -2178,7 +2178,10 @@ const data=inv&&inv.echeancesPennylane;
 if(!data||(!(data.acomptes||[]).length&&!(data.alertes||[]).length))return '';
 const esc=(s)=>String(s==null?'':s).replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ETAT={soldee:['Soldé','#16a34a'],partielle:['Partiellement réglé','#d97706'],en_retard:['En retard','#dc2626'],a_venir:['À venir','#64748b'],inconnu:['État inconnu','#64748b']};
-const lignes=(data.acomptes||[]).map((a)=>{
+const ajdFiche=financeIsoJour(new Date());
+const lignes=(data.acomptes||[]).map((a0)=>{
+// (08/12/2026, F7458) « En retard » seulement si la date (éventuellement modifiée dans le dashboard) est passée.
+const a=(a0.etat==='en_retard'&&a0.date&&String(a0.date).slice(0,10)>=ajdFiche)?Object.assign({},a0,{etat:(Number(a0.regle)||0)>0?'partielle':'a_venir'}):a0;
 const [lib,col]=ETAT[a.etat]||ETAT.inconnu;
 const nom=a.type==='reste'?'Reste à planifier':a.type==='solde'?'Solde':a.trelloPlan?'Échéance '+a.rang:(a.rang===1?'1er ':a.rang+'e ')+(a.type==='acompte'?'acompte':'échéance');
 const detail=a.etat==='partielle'||(a.etat==='en_retard'&&a.regle>0)?' · réglé '+fmtCA(a.regle)+' / reste '+fmtCA(a.resteAPayer):(a.etat==='en_retard'?' · reste '+fmtCA(a.resteAPayer):'');
