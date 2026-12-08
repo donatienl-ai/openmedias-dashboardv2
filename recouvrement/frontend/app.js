@@ -1430,10 +1430,13 @@ function financePromesseTenue(inv,dateCom){ const r=financeRangPromesse(inv,date
 const FINANCE_HORS_PROMESSE=['litige','douteux','report_projet','pas_de_date_tournage']; // (07/12/2026) pauses : la pause l'emporte sur la promesse // report projet aussi ; « Pas de date de tournage » reste dans le filtre
 // Promesse « courante » : la dernière, pas encore tenue (sert aussi au badge « Promesse non tenue »).
 function financePromesseCourante(inv){ if(!inv||!financeResteOuvert(inv)||FINANCE_HORS_PROMESSE.includes(inv.internalStatus))return null; const p=financePromesses.get(String(inv.id)); if(!p||financePromesseTenue(inv,p.date))return null; if(inv.statutManuelLe&&inv._statutOrigine!=='promesse_paiement'&&String(inv.statutManuelLe)>String(p.date))return null; /* situation changée à la main après la promesse */ return p; }
-// (07/12/2026) Promesse « d'actualité » : avis de virement reçu (jusqu'à « Soldée le » / « virement reçu »),
+// (07/12/2026) Promesse « d'actualité » : avis de virement reçu (7 jours max, voir ci-dessous),
 // promesse datée tant que la date n'est pas passée, promesse sans date pendant 7 jours. Au-delà,
 // elle sort du statut et du filtre « Promesse de paiement » ; la facture reprend son suivi normal.
-function financePromesseActive(inv){ const p=financePromesseCourante(inv); if(!p)return null; if(p.avis)return p; const auj=financeIsoJour(new Date());
+// (08/12/2026) Avis de virement : promesse très temporaire. Elle tombe dès que la compta confirme (« virement reçu »,
+// « Soldée le », « n/m le JJ/MM » pour cette échéance, ou échéance réglée dans Pennylane) et, sans confirmation,
+// au bout de 7 jours : la facture reprend alors son suivi normal (à relancer, en retard…).
+function financePromesseActive(inv){ const p=financePromesseCourante(inv); if(!p)return null; if(p.avis)return (Date.now()-new Date(p.date).getTime())<=FINANCE_DELAI_RELANCE_JOURS*86400000?p:null; const auj=financeIsoJour(new Date());
   if(p.dp)return String(p.dp).slice(0,10)>=auj?p:null;
   return (Date.now()-new Date(p.date).getTime())<=FINANCE_DELAI_RELANCE_JOURS*86400000?p:null; }
 function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'&&!FINANCE_HORS_PROMESSE.includes(inv.internalStatus)); }
