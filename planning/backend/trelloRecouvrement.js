@@ -44,6 +44,40 @@ function analyserCommentaireRelance(texte) {
   }
   return { relance, canal, promesse, datePromesse, avis };
 }
+// ── Montants écrits dans les commentaires (08/12/2026, F7524) ─────────────────
+// Toutes les écritures : « 1992 € », « 1 992 € », « 1.992,00 € », « 8 376.00€ », « 7176 euros »,
+// « **50,00 € TTC** », et sans symbole après « virement / règlement / paiement de 1992 ».
+// Quand le commentaire cite plusieurs montants (mail recopié, échéancier…), on retient celui de la
+// phrase qui parle du paiement reçu (« bien reçu votre règlement de 50 € … le montant convenu de 2 500 € »).
+const RE_MONTANT_EUR = /(\d[\d \u00a0\u202f.,]*\d|\d)\s?\**\s?(?:€|euros?\b|eur\b)/gi;
+const RE_MONTANT_SANS_EUR = /\b(?:virement|r[èe]glement|paiement|versement)\s+(?:de|d['’]un\s+montant\s+de)\s+(\d[\d \u00a0\u202f.,]*\d)(?!\s*[\/%\d])/gi;
+function lireMontantFR(brut) {
+  const m = String(brut || '').trim().match(/(?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:[.,]\d{1,2})?$/);
+  if (!m) return null;
+  const dec = m[0].match(/[.,](\d{1,2})$/);
+  const ent = (dec ? m[0].slice(0, -dec[0].length) : m[0]).replace(/[ .\u00a0\u202f]/g, '');
+  const n = Number(ent + (dec ? '.' + dec[1] : ''));
+  return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : null;
+}
+function montantsDans(texte) {
+  // « 1435\.20€ » : point échappé par l'éditeur Trello (markdown).
+  const s = String(texte || '').replace(/\\([.,*_-])/g, '$1').replace(/\b\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/g, ' ');
+  const out = [];
+  for (const m of s.matchAll(RE_MONTANT_EUR)) { const v = lireMontantFR(m[1]); if (v) out.push({ v, i: m.index, ht: /^\s*HT\b/i.test(s.slice(m.index + m[0].length, m.index + m[0].length + 4)) }); }
+  if (!out.length) for (const m of s.matchAll(RE_MONTANT_SANS_EUR)) { const v = lireMontantFR(m[1]); if (v && v >= 10) out.push({ v, i: m.index }); }
+  return { s, out };
+}
+const RE_PHRASE_PAIEMENT = /re[çc]u|virement|r[ée]gl[ée]|r[èe]glement|paiement|pay[ée]|encaiss|sold[ée]e|effectu/i;
+const RE_PHRASE_DU = /attente|devons|devez|proc[ée]der|reste|restant|convenu|demand|merci de|d['’]ici|pr[ée]vu|[ée]ch[ée]ancier|total|avoir|propos|r[ée]clam/i;
+function montantPaiement(texte) {
+  const { s, out: tous } = montantsDans(texte);
+  const out = tous.some((x) => !x.ht) ? tous.filter((x) => !x.ht) : tous; // « 800 € HT soit 960 € TTC » → 960
+  if (out.length <= 1) return out.length ? out[0].v : null;
+  const phrase = (i) => { const a = Math.max(s.lastIndexOf('\n', i), s.lastIndexOf('. ', i)) + 1; let b = s.slice(i).search(/\n|\.\s/); b = b < 0 ? s.length : i + b; return s.slice(a, b); };
+  const bon = out.find((x) => RE_PHRASE_PAIEMENT.test(phrase(x.i)) && !RE_PHRASE_DU.test(phrase(x.i)))
+    || out.find((x) => RE_PHRASE_PAIEMENT.test(phrase(x.i)));
+  return (bon || out[0]).v;
+}
 const RE_AVIS_VIREMENT = /(avis|preuve|justificatif|copie)\s+(de|du)\s+virement/gi;
 // (07/12/2026) « Virement reçu » noté par l'équipe = facture soldée (comme « Soldée le »).
 // Jamais « avis de virement reçu » (paiement annoncé seulement), ni une négation, ni un acompte
@@ -52,8 +86,8 @@ function estVirementRecu(texte, resteDu) {
   const s = String(texte || '').replace(RE_AVIS_VIREMENT, ' ').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' $1 DATE');
   if (!/\bvirement\s+(de\s+[\d\s.,\u00a0\u202f]+\s?€\s+)?(bien\s+)?re[çc]u\b/i.test(s)) return false;
   if (/\b(pas|aucun|non|jamais|attend\w*|en attente)\b[^.\n]{0,25}virement|virement\s+(n['’]?\s?a\s+)?(toujours\s+)?(pas|non)\b|\b\d+\s*\/\s*\d+\b|acompte|[ée]ch[ée]ance|partiel|\?/i.test(s)) return false;
-  const m = s.match(/((?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i);
-  if (m && resteDu != null) { const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); if (v > 0 && v < resteDu - 1) return false; }
+  const v = montantPaiement(texte);
+  if (v && resteDu != null && v < resteDu - 1) return false;
   return true;
 }
 // ── Prélèvements GoCardless (25/11/2026) ─────────────────────────────────────
@@ -613,10 +647,7 @@ function construireRapportComplet(db) {
   const estPaiement = (t) => /sold[ée]e?\s+le|virement\b[^\n]{0,40}\b(re[çc]u|fait|effectu)|r[ée]gl[ée]e?\s+le|pay[ée]e?\s+le|encaiss[ée]e?\s+le/i.test(t)
     && !/\bn['’]?\s?(est|a|ont)\s+(toujours\s+)?pas|pas\s+(encore\s+)?(r[ée]gl|pay|re[çc]u)|pourquoi|toujours pas|\b(demand|relanc|attend|en attente|pr[ée]vu|promet|promesse|va\s+(payer|r[ée]gler|faire|envoyer))/i.test(t)
     && !/^\[Pièce jointe « [^»]*(facture|avoir|devis|bdc|bon de commande)/i.test(t);
-  const montantDans = (t) => {
-    const m = String(t).match(/((?:\d{1,3}(?:[ .  ]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i);
-    return m ? Number(m[1].replace(/[ .  ]/g, '').replace(',', '.')) : null;
-  };
+  const montantDans = (t) => montantPaiement(t);
   const eur = (n) => `${Number(n).toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 2 })} €`;
   for (const f of factures) {
     if (!dansPerimetre(f) || Number(f.amount) <= 0 || restant(f) <= 1) continue;
@@ -935,7 +966,7 @@ function construireRapportComplet(db) {
     // « virement reçu » solde l'échéance en cours, pas la facture — sauf si le montant écrit couvre le reste dû.
     let nbEchF = 0; if (echeancesLib) { try { nbEchF = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEchF = 0; } }
     const multiEch = nbEchF >= 2 || entrees.some(({ carte }) => !carte.closed && ((carte.idLabels || []).some((idl) => RE_ETIQUETTE_GCL.test(String(etiquettes.get(idl) || ''))) || (tousComms.get(carte.id) || []).some((c) => estEcheancierRubypayeur(c.texte))));
-    const couvreLeReste = (t) => { const m = String(t || '').replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/((?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i); if (!m) return false; const v = Number(m[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')); return v >= reste - 1; };
+    const couvreLeReste = (t) => { const v = montantPaiement(t); return !!v && v >= reste - 1; };
     if (f.status === 'cancelled') { statut = 'solde'; resteReel = 0; notes.push('Annulée dans Pennylane → Soldée'); }
     for (const { carte } of entrees) {
       if (carte.closed) continue;
@@ -1046,8 +1077,7 @@ function construireRapportComplet(db) {
             const j = new Date(c.date).getTime(); if (ps.some((p) => Math.abs(new Date(p.date + 'T12:00:00Z').getTime() - j) <= 7 * 86400000)) continue;
             // (07/12/2026, F1111 Richard Avocat) montant écrit dans le commentaire : un virement plus petit que
             // l'échéance est un paiement partiel, il ne la solde pas (le reste dû vient de Pennylane).
-            const mm = String(c.texte).replace(/\b(le|du|au|ce)\s+\d{1,2}\/\d{1,2}(\/\d{2,4})?\b/gi, ' ').match(/((?:\d{1,3}(?:[ .\u00a0\u202f]\d{3})+|\d+)(?:,\d{1,2})?)\s?(?:€|euros?)/i);
-            const montant = mm ? Number(mm[1].replace(/[ .\u00a0\u202f]/g, '').replace(',', '.')) : null;
+            const montant = montantPaiement(c.texte);
             vs.push({ date: c.date.slice(0, 10), montant: montant > 0 ? montant : null, texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')) });
           } }
         if (vs.length) rapport.virementsEch.push({ id: f.id, v: vs.sort((a, b) => (a.date < b.date ? -1 : 1)) }); } }
