@@ -460,6 +460,9 @@ function financeAppliquerRestesReels(){
       if(!inv.statutManuelLe&&(dec.statut==='solde'||dec.statut==='report_projet'||dec.statut==='litige'||dec.statut==='pas_de_date_tournage'))inv.internalStatus=dec.statut; // statut choisi à la main : il prime sur Trello (05/11/2026)
       let rr=dec.statut==='solde'?(inv.statutManuelLe&&inv.internalStatus!=='solde'?pl:0):(dec.resteReel!=null?Number(dec.resteReel):pl);
       if(dec.statut!=='solde'&&totAv>0&&pl>ttc-totAv+1)rr=Math.min(rr,financeArrondi(pl-totAv));
+      // (08/12/2026, F1111) virements notés un à un dans Trello : plus précis qu'une étiquette « règlement 70 % »
+      // (calculée sur le total de la carte : 2 512,80 € au lieu de 2 376 €). Ils l'emportent.
+      { const ppD=dec.statut!=='solde'?financePaiementPartiel(inv):null; if(ppD&&Math.abs(ppD.reste-rr)>0.5){ rr=ppD.reste; ajout(inv,`Reste dû : ${fmtCA(ppD.reste)} d'après les virements notés dans Trello (${fmtCA(ppD.regle)} payés sur ${fmtCA(ppD.ttc)})${Math.abs(pl-ppD.reste)>0.5?` ; Pennylane affiche ${fmtCA(pl)}`:''}.`); } }
       if(Math.abs(rr-pl)>0.5){ inv._resteReel={pennylane:pl,avoirs:totAv,reel:rr,nums,trello:true}; setReste(Math.max(0,rr)); }
       // (03/11/2026, Lina) part payée d'après Trello (« 1/2 payé »…) → affichée comme acompte de la facture.
       if(inv._acomptesPennylane===undefined)inv._acomptesPennylane=inv.echeancesPennylane||null;
