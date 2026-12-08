@@ -498,6 +498,11 @@ function financeAppliquerRestesReels(){
         ajout(inv,`Reste dû réel : ${fmtCA(reel)} (Pennylane ${fmtCA(pl)} − avoir ${nums} ${fmtCA(totAv)} pas encore rapproché dans Pennylane).`);
       }
     }
+    // (08/12/2026) Paiements partiels notés dans Trello (virements reçus pas encore rapprochés dans Pennylane) :
+    // le restant dû affiché (liste, fiche, encours) est mis à jour, Pennylane reste noté sur la fiche.
+    { const pp=financePaiementPartiel(inv); const cur=Number(inv.remainingAmountTtc)||0;
+      if(pp&&pp.reste<cur-0.5){ inv._resteReel={pennylane:pl,avoirs:totAv,reel:pp.reste,nums,trello:true}; setReste(pp.reste);
+        ajout(inv,`Reste dû : ${fmtCA(pp.reste)} d'après les virements notés dans Trello (${fmtCA(pp.regle)} payés sur ${fmtCA(pp.ttc)}) ; Pennylane affiche encore ${fmtCA(pl)} : paiements à rapprocher dans Pennylane.`); } }
     if((inv.internalStatus||'')==='solde' && (Number(inv.remainingAmountTtc)||0)>1){
       // Soldée d'après Trello (paiement / avoir / clôture notés sur la carte, plus récents
       // que Pennylane) : la mise à jour la plus récente l'emporte → reste dû réel 0 €, et
@@ -1685,8 +1690,12 @@ function financeContactHtml(inv){
 function financePaiementPartiel(inv){
   const p=inv&&financePartielsTrello.get(String(inv.id)); if(!p||!(Number(p.montant)>0))return null;
   const ttc=Number(inv.amountTtc)||0; const restePl=Number(inv._restePennylane!=null?inv._restePennylane:inv.remainingAmountTtc)||0;
-  const reste=Math.round((restePl-Number(p.montant))*100)/100; if(!(reste>0.5))return null;
-  return {regle:Math.round((ttc-reste)*100)/100,reste,ttc,details:p.details||[],paiements:p.paiements||[],dejaPl:Math.round((ttc-restePl)*100)/100,late:(inv.daysLate||0)>0};
+  // (08/12/2026, F1111) Les virements notés dans Trello sont souvent AUSSI enregistrés dans Pennylane : on ne les
+  // additionne pas. Déjà payé = le plus grand des deux (Trello = historique complet des virements reçus ;
+  // Pennylane peut en avoir plus, ou moins s'il n'est pas encore rapproché).
+  const dejaPl=Math.round((ttc-restePl)*100)/100, trello=Math.round(Number(p.montant)*100)/100;
+  const regle=Math.max(dejaPl,trello); const reste=Math.round((ttc-regle)*100)/100; if(!(reste>0.5)||!(trello>dejaPl+0.5))return null;
+  return {regle,reste,ttc,details:p.details||[],paiements:p.paiements||[],dejaPl,trello,late:(inv.daysLate||0)>0};
 }
 // (07/12/2026) Fiche : suivi du paiement partiel. L'échéancier prévu est gardé et situé : les paiements
 // réels (Pennylane puis Trello, par date) couvrent les échéances dans l'ordre. Puis l'historique des
@@ -1695,8 +1704,8 @@ function financePaiementPartiel(inv){
 function financeSituerPartiel(inv,pp){
   pp=pp||financePaiementPartiel(inv); if(!pp)return null;
   const ac=((inv._acomptesPennylane&&inv._acomptesPennylane.acomptes)||(inv.echeancesPennylane&&inv.echeancesPennylane.acomptes)||[]).filter((a)=>a.type!=='reste'&&a.montant!=null);
-  // paiements dans l'ordre : déjà dans Pennylane (sans date connue) puis ceux de Trello
-  const flux=[]; if(pp.dejaPl>0.5)flux.push({date:null,montant:pp.dejaPl}); for(const p of pp.paiements)flux.push(p);
+  const flux=pp.paiements.map((p)=>({date:p.date,montant:Number(p.montant)})); // virements notés dans Trello, par date
+  if(pp.dejaPl-pp.trello>0.5)flux.unshift({date:null,montant:Math.round((pp.dejaPl-pp.trello)*100)/100}); // payé en plus, connu de Pennylane seul
   // échéancier prévu, situé
   let dispo=flux.map((p)=>({date:p.date,m:Number(p.montant)}));
   const sit=ac.map((a)=>{ let du=Number(a.montant); let couvertLe=null;
@@ -1982,7 +1991,7 @@ ${financeFacturesProjetHtml(inv)}
 <div><div class="form-label">Montant HT</div>${fmtCA(Math.abs(Number(inv.amountHt)||0))}</div>
 <div><div class="form-label">Montant TTC</div>${fmtCA(Math.abs(Number(inv.amountTtc)||0))}</div>
 <div><div class="form-label">Restant dû HT</div>${fmtCA(Math.abs(Number(inv.remainingAmountHt)||0))}</div>
-<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong>${(()=>{ const pp=financePaiementPartiel(inv); return pp?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">Pennylane · ${fmtCA(pp.reste)} d'après Trello</div>`:''; })()}</div>
+<div><div class="form-label">Restant dû TTC</div><strong style="color:var(--accent)">${fmtCA(Math.abs(Number(inv.remainingAmountTtc)||0))}</strong>${(()=>{ const pp=financePaiementPartiel(inv); return pp?`<div style="font-size:11px;color:var(--text-dim);margin-top:2px">d'après Trello · Pennylane : ${fmtCA(inv._restePennylane)}</div>`:''; })()}</div>
 </div>
 <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
 <button class="btn-secondary" onclick="viewFinanceInvoicePdf('${id}')">📄 Voir le PDF</button>
