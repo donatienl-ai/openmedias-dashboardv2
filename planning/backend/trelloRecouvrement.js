@@ -87,6 +87,17 @@ function montantPaiement(texte) {
     || out.find((x) => RE_PHRASE_PAIEMENT.test(phrase(x.i)));
   return (bon || out[0]).v;
 }
+// (08/12/2026, F7460) Crédit (trop payé d'un autre projet) imputé sur une facture : montant = TTC − « reste dû X € »
+// écrit par la compta ; à défaut, le montant du crédit (« report crédit 3.684 € »), plafonné au TTC.
+function creditImpute(texte, ttc) {
+  const t = String(texte || '');
+  if (!/cr[ée]dit|trop[\s-]+(pay|per[çc]u|vers|r[ée]gl)/i.test(t) || !/imput|report|d[ée]duit|reste\s+d[uû]/i.test(t)) return null;
+  const rd = t.match(/reste\s+d[uû]\s*(?:de|:|=)?\s*(\d[\d \u00a0\u202f.,]*\d)\s?(?:€|euros?)/i);
+  if (rd) { const v = lireMontantFR(rd[1]); const c = v != null ? Math.round((ttc - v) * 100) / 100 : null; if (c > 1 && c < ttc - 1) return c; }
+  const cm = t.match(/cr[ée]dit\s+(?:de\s+)?(\d[\d \u00a0\u202f.,]*\d)\s?(?:€|euros?)/i);
+  if (cm) { const v = lireMontantFR(cm[1]); if (v > 1) return Math.min(v, ttc); }
+  return null;
+}
 const RE_AVIS_VIREMENT = /(avis|preuve|justificatif|copie)\s+(de|du)\s+virement/gi;
 // (07/12/2026) « Virement reçu » noté par l'équipe = facture soldée (comme « Soldée le »).
 // Jamais « avis de virement reçu » (paiement annoncé seulement), ni une négation, ni un acompte
@@ -733,6 +744,18 @@ function construireRapportComplet(db) {
     const num = String(f.invoice_number).toUpperCase();
     const vus = new Set(); let total = 0; const details = []; const paiements = [];
     for (const c of cs.flatMap((x) => tousComms.get(x.id) || [])) {
+      // (08/12/2026, F7460 Qolumbus) Trop payé d'un projet précédent reporté en crédit sur cette facture :
+      // « Report crédit 3.684,00 € trop payé … 1er acompte − 3.684 = reste crédit 516 € à imputer sur 2ème
+      // acompte … reste dû 2.652,00 € ». Le crédit imputé compte comme un paiement : il couvre le 1er acompte
+      // et se reporte sur les suivants.
+      { const cr = creditImpute(c.texte, Number(f.amount));
+        const citesC = numerosDans(c.texte);
+        // plusieurs factures citées (« F7403 soldée par le trop payé … crédit à reporter sur F7460 ») : seulement celle
+        // qui reçoit le crédit (« sur … F7460 », « F7460 > »)
+        const cible = citesC.size === 1 || new RegExp('(\\bsur\\b|report|imput)[^\\n]{0,60}' + num + '|' + num + '\\s*>', 'i').test(c.texte);
+        if (cr && c.date.slice(0, 10) >= String(f.date_emission) && citesC.has(num) && cible) {
+          const cle = `credit|${cr}`; if (!vus.has(cle)) { vus.add(cle); total += cr; details.push(`${dateFR(c.date)} : ${eur(cr)} (crédit reporté)`); paiements.push({ date: c.date.slice(0, 10), montant: cr, credit: true, texte: String(c.texte || '').replace(/@[\w.-]+/g, '').replace(/\s+/g, ' ').trim().slice(0, 140) }); }
+          continue; } }
       if (!estPaiement(c.texte) || c.date.slice(0, 10) < String(f.date_emission)) continue;
       const cite = numerosDans(c.texte);
       if (!(cite.has(num) || (!cite.size && ouvertesClient.filter((x) => String(x.date_emission) <= c.date.slice(0, 10)).length === 1))) continue;
