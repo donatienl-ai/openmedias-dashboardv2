@@ -392,12 +392,9 @@ function setupReports(db) {
       if ((x.c || []).some((c) => c.promesse && c.dp && c.dp >= aujourdhuiTxt)) promessesEnCours.add(String(x.id));
     }
     const debutJour = new Date(); debutJour.setHours(0, 0, 0, 0);
-    // Fenêtre « échéances de la quinzaine » = quinzaine de travail de la compta (25/11/2026) : du lundi
-    // de semaine ISO impaire au dimanche de la semaine suivante, comme le dashboard.
+    // Fenêtre « échéances de la quinzaine » = quinzaine de travail de la compta : du lundi au dimanche de
+    // la semaine suivante, repartant chaque lundi (09/12/2026 ; avant : lundi de semaine ISO impaire), comme le dashboard.
     const lundi = new Date(debutJour); lundi.setDate(lundi.getDate() - ((lundi.getDay() + 6) % 7));
-    { const t = new Date(Date.UTC(lundi.getFullYear(), lundi.getMonth(), lundi.getDate())); t.setUTCDate(t.getUTCDate() + 3);
-      const semaine = Math.ceil(((t - new Date(Date.UTC(t.getUTCFullYear(), 0, 1))) / 86400000 + 1) / 7);
-      if (semaine % 2 === 0) lundi.setDate(lundi.getDate() - 7); }
     const finFenetre = new Date(lundi); finFenetre.setDate(finFenetre.getDate() + 13);
     const finFenetreTxt = `${finFenetre.getFullYear()}-${String(finFenetre.getMonth() + 1).padStart(2, '0')}-${String(finFenetre.getDate()).padStart(2, '0')}`;
     const dateFr = (iso) => { const s = String(iso || '').slice(0, 10); return s ? `${s.slice(8, 10)}/${s.slice(5, 7)}` : ''; };
