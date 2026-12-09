@@ -533,6 +533,8 @@ td { padding: 10px 14px; font-size: 13px; }
    KPI avant la carte de répartition) lève l'ambiguïté et étire les 4 cartes
    sur toute la largeur, comme la carte de répartition juste en dessous. */
 .report-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 24px; }
+/* (09/12/2026) Recouvrement : 5 cartes (Encours, Objectif quinzaine, À relancer, Taux, DSO). */
+#finance-kpis.report-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 /* min-width:0 est le correctif clé : par défaut, un enfant de grid a
    min-width:auto, donc CSS Grid ne le laisse jamais devenir plus étroit que
    son contenu — un gros montant ("16 848 623 €") forçait alors la carte à
@@ -652,6 +654,7 @@ td { padding: 10px 14px; font-size: 13px; }
   .header-nav { order: 4; width: 100%; margin-top: 0; }
   .month-label { min-width: 90px; font-size: 12px; }
   .report-grid { grid-template-columns: 1fr 1fr; }
+  #finance-kpis.report-grid { grid-template-columns: 1fr 1fr; }
 
   /* Bandeau médias (TIME/BFMTV/...) : une seule ligne qui scrolle plutôt que
      de retourner à la ligne sur 2-3 rangées et bouffer l'écran en hauteur. */

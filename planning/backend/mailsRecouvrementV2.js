@@ -398,13 +398,13 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
   }
 
   // ── Préparation commune (classement, photos, objectifs, suivi) ──
-  function preparer(jour, { figer = true } = {}) {
+  function preparer(jour, { figer = true, photo = true } = {}) {
     const rapport = rapportTrello();
     const cl = classerFactures(jour, rapport);
     const p = periodes(jour);
     let sem = null, quinz = null;
     if (rapport) {
-      photographier(jour, cl);
+      if (photo) photographier(jour, cl);
       if (figer && jourSemaine(jour) !== 0 && jourSemaine(jour) !== 6) {
         figerObjectif(p.quinzaine, cl, jour);
         figerObjectif(p.semaine, cl, jour);
@@ -506,7 +506,25 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     return { ...m, dest };
   }
 
-  return { executer, destinataires, dernierEnvoye, renvoyer, preparerAujourdhui: () => preparer(iso(new Date())), _interne: { classerFactures, periodes, composerObjectif, figerObjectif, suivreObjectif, rentresDepuisHier, photographier, preparer, mailLundi, mailQuotidien, mailRecapVendredi } };
+  // (09/12/2026, Marion) Carte « Objectif quinzaine » du dashboard : mêmes chiffres que le mail, recalculés à
+  // la demande (5 min de cache). Ne fige rien et ne prend pas de photo : seul le passage de 9 h 05 le fait.
+  let cacheObjectifs = null;
+  function objectifsDashboard() {
+    if (cacheObjectifs && Date.now() - cacheObjectifs.t < 5 * 60 * 1000) return cacheObjectifs.v;
+    const x = preparer(iso(new Date()), { figer: false, photo: false });
+    const resume = (o) => (o ? {
+      debut: o.debut, fin: o.fin, figeLe: o.fige_le, partiel: !!o.partiel, montant: o.montant,
+      montantInitial: o.montant_initial != null ? o.montant_initial : o.montant, ajoute: o.ajoute || 0, nbAjouts: o.nbAjouts || 0,
+      rentre: o.rentre, sorti: o.sorti, reste: o.reste,
+      factures: (o.lignes || []).map((l) => ({ numero: l.numero, client: l.client, objectif: l.montant_objectif, rentre: l.rentre || 0, sorti: l.sorti || 0, motif: l.sorti_motif || null, payeLe: l.paye_le || null, ajoute: l.ajoute || 0 })),
+    } : null);
+    const p = periodes(iso(new Date()));
+    const v = { trello: !!x.rapport, quinzaine: resume(x.quinz), semaine: resume(x.sem), periodeQuinzaine: { debut: p.quinzaine.debut, fin: p.quinzaine.fin }, calculeLe: new Date().toISOString() };
+    if (x.rapport && v.quinzaine) cacheObjectifs = { t: Date.now(), v }; // pas de cache tant que rien n'est figé (lundi avant 9 h 05)
+    return v;
+  }
+
+  return { executer, destinataires, dernierEnvoye, renvoyer, objectifsDashboard, preparerAujourdhui: () => preparer(iso(new Date())), _interne: { classerFactures, periodes, composerObjectif, figerObjectif, suivreObjectif, rentresDepuisHier, photographier, preparer, mailLundi, mailQuotidien, mailRecapVendredi } };
 }
 
 module.exports = { creerMailsRecouvrementV2, periodes, semaineIso };

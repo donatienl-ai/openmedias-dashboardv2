@@ -1722,6 +1722,13 @@ app.post('/api/admin/test-report', (req, res) => {
 });
 
 // ── MAILS RECOUVREMENT v2 (01/12/2026, Marion) : aperçu et envoi de test ────────
+// (09/12/2026, Marion) Carte « Objectif quinzaine » du dashboard : mêmes chiffres que le mail du lundi.
+app.get('/api/finance/recouvrement/objectifs', requireFinance, (req, res) => {
+  const v2 = reports.recouvrementV2;
+  if (!v2 || !v2.objectifsDashboard) return res.status(503).json({ error: 'Objectifs non disponibles' });
+  try { res.json(v2.objectifsDashboard()); } catch (e) { console.error('[RECOUVREMENT v2] objectifs :', e); res.status(500).json({ error: e.message }); }
+});
+
 // Aperçu dans le navigateur (rien n'est envoyé) : /api/finance/recouvrement/mail-v2?type=lundi|quotidien|recap
 // Envoi de test, uniquement aux destinataires v2 (Marion pendant le test) : même adresse + &envoyer=1
 app.get('/api/finance/recouvrement/mail-v2', requireFinance, (req, res) => {
