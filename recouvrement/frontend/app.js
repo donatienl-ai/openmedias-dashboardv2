@@ -331,7 +331,11 @@ if(from&&inv.deadline<from){
 }
 return true;
 }
+function financeDateDansPeriode(d){ return !!d&&(!financePeriodFrom||d>=financePeriodFrom)&&(!financePeriodTo||d<=financePeriodTo); }
 function financeMatchesPeriod(inv){ return invoiceInRange(inv,financePeriodFrom,financePeriodTo); }
+// (09/12/2026) Pour « Soldées » seulement : une facture entre aussi dans la période quand un de ses acomptes réglés y
+// tombe (pas seulement l'échéance de la facture). Les autres filtres et compteurs ne changent pas.
+function financeSoldeeHorsPeriodeFacture(inv){ return (financePeriodFrom||financePeriodTo)&&financeMatchesFilterKey(inv,'soldees'); }
 // Bornes de la période "précédente" (même durée, juste avant) — sert à
 // afficher un delta sur les 2 principales cartes KPI, comme le fait
 // Kollekt/LeanPay ("DSO 47j ↑1,8% vs période précédente"). Sans borne Du/Au
@@ -433,6 +437,8 @@ let financeVirementsEch=new Map(); // (07/12/2026) « virement reçu » sur fact
 let financePromesses=new Map(); // (07/12/2026) dernière promesse de paiement / avis de virement par facture (tous les commentaires Trello)
 let financeGclAnnule=new Set(); // (07/12/2026) « GCL annulé » dans Trello : la facture sort du filtre GCL
 let financePaiementsEch=new Map(); // (01/12/2026) échéances réglées notées dans Trello, par facture
+let financeAnnulCom=new Map(); // (09/12/2026) facture annulée / refaite d'après un commentaire Trello : {date, texte, a}
+let financeSoldesCom=new Map(); // (09/12/2026) dates des paiements notés en commentaire (« soldée le », « virement reçu »)
 let financeGcl=new Map(); // (25/11/2026) factures des cartes Trello « GCL » : {dates, montants, le, texte, facturesCarte}
 let financeLiensTrello=new Map(); // lien de la carte Trello de chaque facture (05/11/2026)
 let financeListesTrello=new Map(); // colonne Trello de la carte de chaque facture (05/11/2026)
@@ -458,7 +464,7 @@ financeDecisionsTrello=new Map((d.decisions||[]).map((x)=>[String(x.id),x]));
 financeEtiquettes=new Map((d.etiquettes||[]).map((x)=>[String(x.id),x.e||[]]));
 financeFatima=new Map((d.fatima||[]).map((x)=>[String(x.id),x.c||[]]));
 financeGcl=new Map((d.gcl||[]).filter((x)=>!x.annule).map((x)=>[String(x.id),x])); financeGclAnnule=new Set((d.gcl||[]).filter((x)=>x.annule).map((x)=>String(x.id))); financePromesses=new Map((d.promesses||[]).map((x)=>[String(x.id),x])); financeVirementsEch=new Map((d.virementsEch||[]).map((x)=>[String(x.id),x.v||[]])); // (25/11/2026) cartes « GCL » + dates de prélèvement
-financePaiementsEch=new Map((d.paiementsEch||[]).map((x)=>[String(x.id),x.p||[]])); // (01/12/2026) « n/m le JJ/MM/AAAA » notés par la compta
+financePaiementsEch=new Map((d.paiementsEch||[]).map((x)=>[String(x.id),x.p||[]])); financeAnnulCom=new Map((d.annulationsComms||[]).map((x)=>[String(x.id),x])); financeSoldesCom=new Map((d.soldesComms||[]).map((x)=>[String(x.id),x.d||[]])); // (01/12/2026) « n/m le JJ/MM/AAAA » notés par la compta
 financeLiensTrello=new Map((d.liens||[]).map((x)=>[String(x.id),x.u]));
 financeListesTrello=new Map((d.listes||[]).map((x)=>[String(x.id),x.l]));
 financePartielsTrello=new Map((d.partiels||[]).map((p)=>[String(p.id),p]));
@@ -1046,7 +1052,15 @@ if(key==='late')return financeEnRetardARelancer(inv);
 if(key==='upcoming'){ const m=financeEtapeManuelle(inv); if(m&&financeEstARecouvrer(inv))return m==='a_venir'; } if(key==='upcoming')return financeEstARecouvrer(inv)&&((FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&!((inv.daysLate||0)>0)&&!financeDansQuinzaine(inv)&&!financePromesseDansQuinzaine(inv))); // (07/12/2026) « Pas de date de tournage » = en pause : plus dans À venir
 if(key==='a_relancer_onglet')return financeEstARelancer(inv); // (05/11/2026)
 if(key==='relancee')return financeEstRelancee(inv); // (05/11/2026)
-if(key==='soldees')return !financeCarteAnnulations(inv)&&(inv.internalStatus==='solde'||inv.status==='paid'||(inv.status==='partially_cancelled'&&financeResteDuInv(inv)<=1)); // (04/11/2026 ; 07/12/2026 : avoir partiel qui clôture un dossier payé = soldée, liste ANNULATIONS = annulée)
+if(key==='soldees'){ // (04/11/2026 ; 07/12/2026 : avoir partiel qui clôture un dossier payé = soldée ; 09/12/2026 : jamais une annulée / refaite)
+  if(financeEstAnnulee(inv))return false;
+  const soldee=inv.internalStatus==='solde'||inv.status==='paid'||(inv.status==='partially_cancelled'&&financeResteDuInv(inv)<=1);
+  if(!financePeriodFrom&&!financePeriodTo)return soldee;
+  // (09/12/2026, Marion) Avec une période : l'acompte (ou l'échéance) daté dans la période est réglé, ou la facture est
+  // soldée avec son échéance dans la période. Le dashboard ne connaît pas la date du virement : c'est la date d'échéance qui compte.
+  // Commentaires Trello : un paiement noté (« soldée le 08/12 », « virement reçu », « 1/3 le 08/12/2026 ») daté dans la période compte aussi.
+  return financeEcheancesToutes(inv).some((e)=>e.regle&&financeDateDansPeriode(e.date))||(soldee&&financeDateDansPeriode(inv.deadline&&String(inv.deadline).slice(0,10)))||financeDatesPaiementTrello(inv).some(financeDateDansPeriode);
+} // (04/11/2026 ; 07/12/2026 : avoir partiel qui clôture un dossier payé = soldée, liste ANNULATIONS = annulée)
 if(key==='cancelled')return financeEstAnnulee(inv); // (07/12/2026) liste Trello ANNULATIONS + annulées Pennylane
 if(key==='partially_paid'&&financeEstPartielle(inv))return true;
 const statuses=PENNYLANE_TAB_STATUSES[key];
@@ -1147,7 +1161,7 @@ counts.douteux_manuel=list.filter((i)=>financeMatchesFilterKey(i,'douteux_manuel
 counts.litige_manuel=list.filter((i)=>financeMatchesFilterKey(i,'litige_manuel')).length;
 counts.report_projet=list.filter((i)=>financeMatchesFilterKey(i,'report_projet')).length;
 for(const k of ['pas_de_date_tournage','gcl','promesse','alexis'])counts[k]=list.filter((i)=>financeMatchesFilterKey(i,k)).length;
-counts.soldees=list.filter((i)=>financeMatchesFilterKey(i,'soldees')).length;
+counts.soldees=financeInvoicesCache.filter((i)=>(financeMatchesPeriod(i)||financeSoldeeHorsPeriodeFacture(i))&&financeMatchesFilterKey(i,'soldees')).length;
 counts.a_relancer_onglet=list.filter((i)=>financeMatchesFilterKey(i,'a_relancer_onglet')).length;
 counts.relancee=list.filter((i)=>financeMatchesFilterKey(i,'relancee')).length;
 const etapeCle=[...financeActiveFilters][0]||'all';
@@ -1173,7 +1187,7 @@ ${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans l
 ${et('relancee','Relancé','Relancées pour leur échéance en cours : elles restent « Relancé » jusqu’au paiement, le compteur de retard continue (hors factures en pause)')}
 ${et('late','En retard','Échéance dépassée, hors factures en pause')}
 ${et('partially_paid','Partiellement réglées','Une partie est payée, il reste un montant dû')}
-${et('soldees','Soldées','Payées en totalité, ou notées soldées dans Trello')}
+${et('soldees','Soldées','Payées en totalité, ou notées soldées dans Trello (jamais les factures annulées ou refaites). Avec une période : l’acompte ou l’échéance daté dans la période est réglé, la facture est soldée avec son échéance dans la période, ou un paiement noté en commentaire Trello tombe dans la période. Une facture notée annulée ou refaite en commentaire va dans Annulées.')}
 ${et('cancelled','Annulées',financeAnnuleesTitre(list.filter((i)=>financeMatchesEtape(i,'cancelled')&&financeMatchesSituation(i)&&financeMatchesGroupes(i))))}
 ${et('credit_note','Avoirs','Les avoirs eux-mêmes (documents Pennylane), pas les factures annulées')}
 </div></div>
@@ -1232,7 +1246,7 @@ function currentFilteredFinanceInvoices(){
   const qn=financeNormTxt(document.getElementById('finance-search')?.value||'');
   const statutsQ=financeStatutsPourRecherche(qn);
   return financeInvoicesCache.filter(inv=>{
-    if(!financeMatchesPeriod(inv))return false;
+    if(!financeMatchesPeriod(inv)&&!(financeActiveFilters.has('soldees')&&financeSoldeeHorsPeriodeFacture(inv)))return false;
     if(!qn)return financeMatchesOnglets(inv);
     if(!statutsQ.length)return financeMatchesOnglets(inv)&&financeNormTxt([inv.invoiceNumber,inv.customerName,inv.contactName,...(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n)].join(' ')).includes(qn); // (04/11/2026) la recherche affine les onglets
     const texte=financeNormTxt([inv.invoiceNumber,inv.customerName,inv.contactName,...(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n)].join(' ')).includes(qn);
@@ -1711,7 +1725,20 @@ function financeCarteAnnulations(inv){ return /^\s*annulations?\s*$/i.test(Strin
 // RECOUVREMENT ou STAND BY TRESORERIE) : rangée dans « Annulées » comme la liste ANNULATIONS.
 function financeClotureDossier(inv){ return (financeEtiquettes.get(String(inv&&inv.id))||[]).some((e)=>/cl[oô]ture\s+dossier/i.test(e.n||'')); }
 function financeResteDuInv(inv){ return Number(inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0))||0; }
-function financeEstAnnulee(inv){ if(!inv||inv.status==='credit_note'||inv.status==='draft')return false; if(financeCarteAnnulations(inv))return true; if(inv.status==='cancelled')return true; return inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1; }
+// (09/12/2026, Marion) Facture annulée par avoir (ou refaite) même quand Pennylane la dit « payée » : les avoirs liés
+// couvrent tout le TTC. Elle va dans « Annulées », jamais dans « Soldées ». (Le lien « annule_avoir » est l'inverse :
+// c'est la nouvelle facture qui annule un avoir ; il n'en fait pas une facture annulée.)
+function financeAnnuleeParAvoir(inv){
+  const av=(financeAvoirsParFacture.get(String(inv.id))||[]).filter((a)=>a.type!=='annule_avoir'); if(!av.length)return false;
+  const ttc=Math.abs(Number(inv.amountTtc!=null?inv.amountTtc:inv.amount)||0), tot=av.reduce((x,a)=>x+Math.abs(Number(a.montant)||0),0);
+  return ttc>0&&tot>=ttc-1;
+}
+// (09/12/2026, Marion) Commentaire Trello « annulée », « refaite », « remplacée par F… » sur une facture qui ne doit plus rien :
+// elle est annulée, pas soldée. Tant qu'il reste un montant dû dans Pennylane, elle reste suivie normalement.
+function financeAnnuleeParCommentaire(inv){ return financeAnnulCom.has(String(inv.id))&&financeResteDuInv(inv)<=1; }
+// Dates de paiement notées dans Trello pour une facture (commentaires « soldée le », « virement reçu », « n/m le JJ/MM/AAAA », virements partiels).
+function financeDatesPaiementTrello(inv){ const k=String(inv.id); return [...(financeSoldesCom.get(k)||[]),...(financePaiementsEch.get(k)||[]).map((p)=>p.date),...(financeVirementsEch.get(k)||[]).map((v)=>v.date),...((financePartielsTrello.get(k)||{}).paiements||[]).map((p)=>p.date)].filter(Boolean); }
+function financeEstAnnulee(inv){ if(!inv||inv.status==='credit_note'||inv.status==='draft')return false; if(financeCarteAnnulations(inv))return true; if(inv.status==='cancelled')return true; if(financeAnnuleeParAvoir(inv)||financeAnnuleeParCommentaire(inv))return true; return inv.status==='partially_cancelled'&&financeResteDuInv(inv)>1; }
 function financeAnnulationMotif(inv){
   if(!inv)return null;
   if(financeCarteAnnulations(inv)){ const r=financeResteDuInv(inv); const et=(financeEtiquettes.get(String(inv.id))||[]).map((e)=>e.n).find((n)=>/annul|cl[oô]ture|rembours|doublon/i.test(n));
