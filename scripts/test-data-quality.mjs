@@ -82,7 +82,8 @@ test('les routes finance extraites conservent leur contrôle d’accès avant ch
   const app=Object.fromEntries(['get','post','put','patch','delete'].map(method=>[method,(url,...handlers)=>registered.push({method,url,handlers})]));
   const guard=()=>{};
   registerFinanceRoutes(app,{db:{},pennylane:{},requireFinance:guard,FINANCE_INTERNAL_STATUSES:[],sansModules:true});
-  assert.equal(registered.length,24);
+  assert.equal(registered.length,25);
+  assert.ok(registered.some(r=>r.method==='get'&&r.url==='/api/finance/apporteurs/clients')); // 09/12/2026 : contrôle de la liste Alexis
   for(const route of registered){assert.equal(route.handlers[0],guard);assert.ok(route.url.startsWith('/api/finance/'));}
   assert.ok(registered.some(r=>r.method==='post'&&r.url==='/api/finance/sync'));
   assert.ok(registered.some(r=>r.method==='get'&&r.url==='/api/finance/invoices/:id/pdf'));

@@ -209,7 +209,7 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
       deadline_manual: !!r.deadline_manual,
       deadlineManualAt: r.deadline_manual_at || null, // 25/11/2026 : priorité saisie manuelle / dates GCL Trello
 
-      apporteur: r.apporteur || null, // 25/11/2026 : filtre « Alexis » (apporteur d'affaires du client)
+      apporteur: r.apporteur && r.apporteur !== 'aucun' ? r.apporteur : null, // 25/11/2026 : filtre « Alexis » (apporteur d'affaires du client)
       // 01/12/2026 : dates modifiées et échéances réglées, par rang (échéancier repris de Trello)
       datesEcheances: r._datesEcheances ? [...r._datesEcheances].map(([rang, d]) => ({ rang, dueDate: d.due_date, updatedAt: d.updated_at })) : [],
       echeancesReglees: r._reglees || [],
@@ -319,6 +319,7 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
   listeFacturesExport = listeFacturesDashboard;
 
   app.get('/api/finance/invoices', requireFinance, (req, res) => {
+    try { appliquerApporteursClients(false); } catch (e) { /* liste Alexis : sans effet sur la réponse */ }
     const { statut, q, retard_only } = req.query;
     const qLower = q ? String(q).trim().toLowerCase() : '';
 
@@ -694,7 +695,9 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     if (!client) return res.status(404).json({ error: 'Client introuvable' });
     const apporteur = String(req.body.apporteur || '').trim();
     if (!apporteur) {
-      db.prepare('DELETE FROM finance_apporteurs WHERE customer_id=?').run(req.params.customerId);
+      // (09/12/2026) Décoché à la main : mémorisé (« aucun ») pour que la liste des clients d'Alexis ne le remette pas.
+      db.prepare(`INSERT INTO finance_apporteurs (customer_id, apporteur, updated_at) VALUES (?, 'aucun', datetime('now'))
+        ON CONFLICT(customer_id) DO UPDATE SET apporteur='aucun', updated_at=excluded.updated_at`).run(req.params.customerId);
       return res.json({ ok: true, apporteur: null });
     }
     if (!APPORTEUR_RE.test(apporteur)) return res.status(400).json({ error: 'Nom d\'apporteur invalide' });
@@ -727,6 +730,45 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
     })();
     return { apporteur, clients: clients.size, factures: numeros.length - introuvables.length, introuvables };
   }
+  // (09/12/2026, Marion) Clients d'Alexis par NOM (comme GCL) : toutes leurs factures, actuelles et futures.
+  // Rapproché du nom du client Pennylane (sans accents, ponctuation ni forme juridique) : nom identique, ou
+  // nom Pennylane qui contient le nom de la liste en mots entiers. Un client décoché à la main (« aucun »)
+  // ou rattaché à un autre apporteur n'est pas touché. Réappliqué toutes les 10 min (nouveaux clients).
+  const APPORTEURS_CLIENTS = {
+    Alexis: ['Arrivelec', 'Concept Habitat Eco Energies', 'Froid 24', 'Futur Home', 'Generation Verte', 'Globe Energy',
+      "L'Energie Francaise", 'La Maison Ecologique', 'Prestige Clima Services', 'LMA Conseils', 'Photo Ecologie', 'Solarnity'],
+  };
+  const normNom = (s) => ' ' + String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ').replace(/\b(sas|sasu|sarl|eurl|sa|sci|snc|ets|ste|societe|groupe|group)\b/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  let apporteursClientsLe = 0;
+  function appliquerApporteursClients(forcer) {
+    if (!forcer && Date.now() - apporteursClientsLe < 10 * 60 * 1000) return null;
+    apporteursClientsLe = Date.now();
+    const clients = db.prepare('SELECT id, name FROM pennylane_customers').all().map((c) => ({ ...c, n: normNom(c.name) }));
+    const actuel = new Map(db.prepare('SELECT customer_id, apporteur FROM finance_apporteurs').all().map((r) => [String(r.customer_id), r.apporteur]));
+    const poser = db.prepare("INSERT OR IGNORE INTO finance_apporteurs (customer_id, apporteur, updated_at) VALUES (?,?,datetime('now'))");
+    const rapport = {};
+    for (const [apporteur, noms] of Object.entries(APPORTEURS_CLIENTS)) {
+      rapport[apporteur] = [];
+      for (const nom of [...new Set(noms)]) {
+        const q = normNom(nom); if (q.trim().length < 3) continue;
+        let trouves = clients.filter((c) => c.n === q);
+        if (!trouves.length) trouves = clients.filter((c) => c.n.includes(q));
+        if (!trouves.length) { const qc = q.replace(/ /g, ''); trouves = clients.filter((c) => c.n.replace(/ /g, '') === qc); } // « Froid24 »
+        for (const c of trouves) if (!actuel.has(String(c.id))) { poser.run(c.id, apporteur); actuel.set(String(c.id), apporteur); }
+        rapport[apporteur].push({ nom, clients: trouves.map((c) => c.name) });
+      }
+      const sans = rapport[apporteur].filter((x) => !x.clients.length).map((x) => x.nom);
+      if (forcer) console.log(`[FINANCE] ${apporteur} : ${rapport[apporteur].length - sans.length} nom(s) rapproché(s)${sans.length ? ` ; introuvable(s) : ${sans.join(', ')}` : ''}`);
+    }
+    return rapport;
+  }
+  setTimeout(() => { try { appliquerApporteursClients(true); } catch (e) { console.warn('[FINANCE] apporteurs par nom :', e.message); } }, 30 * 1000).unref();
+  // Contrôle : quels clients Pennylane chaque nom de la liste a trouvés.
+  app.get('/api/finance/apporteurs/clients', requireFinance, (req, res) => {
+    try { res.json(appliquerApporteursClients(true)); } catch (e) { res.status(500).json({ error: e.message }); }
+  });
+
   // Liste fournie par la compta (fichier data/apporteurs.json, { "Alexis": ["F1234", …] }) :
   // appliquée au démarrage, sans écraser un client déjà rattaché à la main.
   try {
