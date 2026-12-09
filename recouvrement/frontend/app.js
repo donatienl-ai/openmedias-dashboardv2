@@ -693,10 +693,10 @@ const aging={j0_30:0,j31_60:0,j61_90:0,j90_plus:0};
 const parStatut={}; const retardParStatut={}; // vue "pipeline" : répartition de l'encours par statut interne, retard ou pas
 for(const inv of unpaid){
 const remaining=inv.remainingAmountTtc!=null?inv.remainingAmountTtc:(inv.remainingAmount||0);
-// (08/12/2026, Marion) Reports projet DANS l'encours total (dû quand même), montant affiché « dont report projet » ;
-// le taux de retard, lui, se calcule hors reports (ce qu'on relance).
+// (09/12/2026, compta) Reports projet HORS encours total (hors litiges, douteux et reports projet), sauf quand on
+// ne regarde que des reports projet ; leur montant reste affiché à part. (Du 08/12 au 09/12 : dans l'encours.)
 if((inv.internalStatus||'')==='report_projet'&&!vueReport){ montantReport+=remaining; nbReport++; }
-if(vueLitige||(inv.internalStatus||'')!=='litige'){ totalEncours+=remaining; nbHorsLitige++; } else { montantLitige+=remaining; nbLitige++; }
+else if(vueLitige||(inv.internalStatus||'')!=='litige'){ totalEncours+=remaining; nbHorsLitige++; } else { montantLitige+=remaining; nbLitige++; }
 const statut=(['en_cours','promesse_paiement','a_venir'].includes(inv.internalStatus)?'a_relancer':inv.internalStatus)||'a_relancer'; // « Relancé » (en_cours) et « À venir » comptés avec « À relancer » (05/11 et 25/11/2026)
 // (25/11/2026) Liste « À relancer » : retards + échéances de la quinzaine de travail, hors relance de moins de 7 jours.
 if(financeDansListeARelancer(inv)){ if(!financeEstARelancer(inv)){ nbRelancees+=1; montantRelancees+=remaining; } else { nbARelancer+=1; montantARelancer+=remaining; if((inv.daysLate||0)>0)nbARelancerRetard+=1; else nbARelancerQuinzaine+=1; } }
@@ -745,7 +745,7 @@ if(to&&inv.dateEmission>to)return sum;
 return sum+(inv.amountTtc!=null?inv.amountTtc:(inv.amount||0));
 },0);
 const dso=caPeriode>0?Math.round((totalEncours/caPeriode)*periodDays):null;
-const encoursRelancable=totalEncours-montantReport; // hors reports projet (taux de pilotage des relances)
+const encoursRelancable=totalEncours; // (09/12/2026) l'encours total est déjà hors reports projet
 const tauxDeRetard=encoursRelancable>0?Math.round((montantEnRetard/encoursRelancable)*1000)/10:0;
 // Douteux : hors encours/DSO, mais leur montant reste affiché en haut
 // (sous « Encours total ») — 15/10/2026, demande Lina. Bornés à la période,
@@ -870,8 +870,8 @@ const parStatutForSegs={...parStatut,__autre:{count:autreCount,montant:autreMont
 const barSegs=statutSegs.map(s=>({label:s.label,pct:statutTotal?((parStatutForSegs[s.key]||{}).montant||0)/statutTotal*100:0,color:s.color}));
 const rpC=((k.retardParStatut||{}).report_projet||{}).count||0, rpM=((k.retardParStatut||{}).report_projet||{}).montant||0, litC=((k.retardParStatut||{}).litige||{}).count||0, litM=((k.retardParStatut||{}).litige||{}).montant||0;
 wrap.innerHTML=`
-<div class="kpi-card"><div class="kpi-eyebrow" title="Tout ce qui reste à payer : factures en retard (quelle que soit leur ancienneté) + factures à échéance sur la période choisie, reports projet compris. Hors litiges et douteux."><span class="dot" style="background:var(--accent)"></span>Encours total</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures${k.nbReport>0?` · dont report projet ${fmtCACompact(k.montantReport)}`:''}</div>${(vueGlobale&&k.nbDouteux>0)||k.nbLitige>0?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Douteux : tapez « douteux » dans la recherche · Litige : onglet Litige">hors ${[vueGlobale&&k.nbDouteux>0?`douteux ${fmtCACompact(k.montantDouteux)}`:'',k.nbLitige>0?`litige ${fmtCACompact(k.montantLitige)}`:'',''].filter(Boolean).join(' · ')}</div>`:''}</div>
-<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas relancées depuis le début de la quinzaine. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>À relancer ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">${k.nbRelancees} relancée${k.nbRelancees>1?'s':''} depuis moins de 7 j · ${fmtCACompact(k.montantRelancees)}</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
+<div class="kpi-card"><div class="kpi-eyebrow" title="Tout ce qui reste à payer : factures en retard (quelle que soit leur ancienneté) + factures à échéance sur la période choisie. Hors litiges, douteux et reports projet (montants affichés à part sous le total)."><span class="dot" style="background:var(--accent)"></span>Encours total</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures</div>${(()=>{ /* (09/12/2026, Marion) petites lignes : ce qui est sorti de l'encours */ const h=[k.nbReport>0?`hors reports projet ${fmtCACompact(k.montantReport)}`:'',k.nbLitige>0?`hors litiges ${fmtCACompact(k.montantLitige)}`:'',vueGlobale&&k.nbDouteux>0?`hors douteux ${fmtCACompact(k.montantDouteux)}`:''].filter(Boolean); return h.length?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Situation Report projet, Litige ou Douteux pour voir ces factures">${h.join(' · ')}</div>`:''; })()}</div>
+<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas encore relancées pour leur échéance. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>À relancer ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">${k.nbRelancees} relancée${k.nbRelancees>1?'s':''} depuis moins de 7 j · ${fmtCACompact(k.montantRelancees)}</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
 <div class="kpi-card" title="Montant en retard ÷ encours, sur les factures qu'on relance (hors reports projet) : ${k.nbFacturesEnRetard} factures en retard. Hors soldées, annulées, douteux, litiges, reports projet et pas de date de tournage."><div class="kpi-eyebrow"><span class="dot" style="background:var(--gold)"></span>Taux de retard ⓘ</div><div class="kpi-val" style="color:var(--gold)">${vueGlobale?k.tauxDeRetard+'%':'—'}</div><div class="kpi-lbl">${vueGlobale?'':'Onglet À recouvrer uniquement · '}${k.nbFacturesEnRetard} factures en retard</div></div>
 <div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:#14b8a6"></span>DSO</div><div class="kpi-val" style="color:#14b8a6">${(k.dso!=null&&financeVueGlobale())?k.dso+'j':'—'}</div><div class="kpi-lbl">${financeVueGlobale()?'':'Calculé sur l\'onglet Toutes uniquement · '}Délai moyen de paiement (${(financePeriodFrom||financePeriodTo)?`période sélectionnée, ${k.periodJours}j`:`${k.periodJours}j glissants`})</div></div>
 <div class="kpi-card" style="grid-column:1/-1">
@@ -1053,6 +1053,10 @@ function financeMatchesGroupes(inv,g,a){ if(g===undefined)g=financeGrpGcl; if(a=
 function financeMatchesEtape(inv,key,sit){
   sit=sit||financeSituation;
   if(key==='tout')return true;
+  // (09/12/2026, compta) « À recouvrer » = À relancer + Relancé + En retard (pas « À venir », échéances au-delà de
+  // la quinzaine). Avec une situation choisie (Promesse, Report projet, Pas de date de tournage, Litige, Douteux),
+  // on garde tout le reste dû de cette situation, sinon la vue serait vide.
+  if(key==='all'&&(sit==='toutes'||sit==='aucune'))return financeEstARelancer(inv)||financeEstRelancee(inv)||financeEnRetardARelancer(inv);
   if(key==='all')return financeEstARecouvrer(inv)||((sit==='litige'||sit==='douteux')&&financeResteOuvert(inv)&&inv.internalStatus!=='solde'&&(!inv.status||!FINANCE_HORS_RECOUVREMENT.includes(inv.status)));
   return financeMatchesFilterKey(inv,key);
 }
@@ -1127,10 +1131,10 @@ const rangee='display:flex;align-items:flex-start;gap:4px;width:100%'; const bou
 wrap.innerHTML=`
 <div style="${rangee}">${titreRangee('Étape','automatique')}<div style="${boutons}">
 ${et('tout','Tout','Toutes les factures, soldées, annulées et avoirs compris')}
-${et('all','À recouvrer','Factures avec un reste dû (hors litige et douteux, comptés à part)')}
+${et('all','À recouvrer',`À relancer + Relancé + En retard : factures en retard ou avec une échéance dans la quinzaine (${financeQuinzaineTexte()}). Hors « À venir » et hors factures en pause.`)}
 ${et('upcoming','À venir','Prochaine échéance après la quinzaine de travail (et promesses datées après la quinzaine)')}
-${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas encore relancées dans cette quinzaine. Hors factures en pause.`)}
-${et('relancee','Relancé','Relancées depuis le début de la quinzaine (hors factures en pause)')}
+${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas encore relancées pour leur échéance. Hors factures en pause.`)}
+${et('relancee','Relancé','Relancées pour leur échéance en cours : elles restent « Relancé » jusqu’au paiement, le compteur de retard continue (hors factures en pause)')}
 ${et('late','En retard','Échéance dépassée, hors factures en pause')}
 ${et('partially_paid','Partiellement réglées','Une partie est payée, il reste un montant dû')}
 ${et('soldees','Soldées','Payées en totalité, ou notées soldées dans Trello')}
@@ -1184,7 +1188,7 @@ function financeStatutsPourRecherche(qn){
   if(qn.length<3)return [];
   return FINANCE_STATUTS_RECHERCHABLES.filter(s=>s.mots.some(m=>m.startsWith(qn))).map(s=>s.key);
 }
-// Onglets actifs (OU) : « À recouvrer » = factures avec un reste dû, hors douteux/litige.
+// Onglets actifs (OU) : « À recouvrer » = À relancer + Relancé + En retard (09/12/2026).
 function financeMatchesOnglets(inv){ let ok=false; for(const k of financeActiveFilters){ if(financeMatchesEtape(inv,k)){ ok=true; break; } } return ok&&financeMatchesSituation(inv)&&financeMatchesGroupes(inv); }
 function financeAjouterFiltre(key){ if(key)setFinanceFilter(key); }
 function financeReinitFiltres(){ financeActiveFilters=new Set(['all']); financeSituation='toutes'; financeGrpGcl=false; financeGrpAlexis=false; const inp=document.getElementById('finance-search'); if(inp)inp.value=''; renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache()); }
@@ -1339,12 +1343,16 @@ function financeDerniereRelance(inv){
   return best;
 }
 // Relance : 7 jours. Promesse (05/11/2026) : jusqu'au lendemain de la date annoncée, sinon 7 jours.
-// (07/12/2026) Relancée = relance notée depuis le début de la quinzaine en cours (plus de délai de 7 jours) :
-// la facture reste « Relancé » jusqu'à la fin de la quinzaine, puis revient dans « À relancer » si rien n'est payé.
+// (09/12/2026, Marion) Relancée = une relance a été notée pour l'échéance en cours (au plus tôt 14 jours avant
+// la 1re échéance non réglée) : la facture reste « Relancé » jusqu'au paiement, son compteur de retard continue
+// de monter. Échéance réglée → la relance ne compte plus pour l'échéance suivante (Biomunex, 08/12).
+// (Du 07/12 au 09/12/2026 : relance valable jusqu'à la fin de la quinzaine.)
 function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)return false; const t=new Date(d.date).getTime(); if(isNaN(t))return false;
   if(d.promesse&&d.dp)return Date.now()<new Date(String(d.dp)+'T23:59:59').getTime()+86400000;
   if(d.promesse)return Date.now()<t+FINANCE_DELAI_RELANCE_JOURS*86400000;
-  return t>=new Date(financeQuinzaine().debut+'T00:00:00').getTime(); }
+  const ref=financeDateEcheanceRef(inv); if(!ref)return true;
+  const depuis=new Date(ref+'T00:00:00'); depuis.setDate(depuis.getDate()-14);
+  return t>=depuis.getTime(); }
 // Statuts « de phase » (25/11/2026) : la facture suit la quinzaine et les relances.
 const FINANCE_STATUTS_PHASE=['','a_relancer','a_venir','en_cours','promesse_paiement'];
 function financeEnRetardARelancer(inv){ return financeEstARecouvrer(inv)&&FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&(inv.daysLate||0)>0; }
@@ -1426,13 +1434,11 @@ function financeAppliquerStatutRelance(){
     else if(st==='promesse_paiement'||(st==='en_cours'&&((inv.daysLate||0)>0||!financeDansListeARelancer(inv)))){ inv.internalStatus=''; inv._statutRelanceAuto=true; } // promesse dépassée / relance ancienne : suivi normal (À relancer / À venir)
   }
 }
-// ── QUINZAINE DE TRAVAIL (25/11/2026, stabilisation) ─────────────────────────────
-// La compta travaille par quinzaine : chaque lundi de semaine ISO impaire, la liste
-// « À relancer » repart avec les factures dont une échéance tombe dans les 14 jours
-// (du lundi impair au dimanche de la semaine suivante), plus tous les retards, relancés
-// chaque jour jusqu'au paiement. Ex. : quinzaine du 16/11/2026 au 29/11/2026, puis 30/11.
-// Fin d'année à 53 semaines : la semaine 53 et la semaine 1 sont impaires toutes les
-// deux, la quinzaine commencée en semaine 53 est remplacée dès le lundi de la semaine 1.
+// ── QUINZAINE DE TRAVAIL (25/11/2026, stabilisation ; 09/12/2026 : chaque lundi) ──────
+// La compta reçoit CHAQUE LUNDI le fichier de ce qui est à recouvrer sur les 15 prochains
+// jours : la quinzaine va du lundi au dimanche de la semaine suivante et repart chaque
+// lundi (glissante). Ex. : lundi 07/12 → du 07/12 au 20/12 ; lundi 14/12 → du 14/12 au 27/12.
+// (Avant le 09/12/2026 : seulement les lundis de semaine ISO impaire.)
 function financeIsoJour(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
 function financeSemaineIso(d){ const t=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())); const j=t.getUTCDay()||7; t.setUTCDate(t.getUTCDate()+4-j); const an=new Date(Date.UTC(t.getUTCFullYear(),0,1)); return Math.ceil(((t-an)/86400000+1)/7); }
 let financeQuinzaineCache=null;
@@ -1441,7 +1447,6 @@ function financeQuinzaine(ref){
   const cle=financeIsoJour(d);
   if(!ref&&financeQuinzaineCache&&financeQuinzaineCache.cle===cle)return financeQuinzaineCache.q;
   const lundi=new Date(d); lundi.setDate(d.getDate()-((d.getDay()+6)%7));
-  if(financeSemaineIso(lundi)%2===0)lundi.setDate(lundi.getDate()-7);
   const fin=new Date(lundi); fin.setDate(lundi.getDate()+13);
   const q={debut:financeIsoJour(lundi),fin:financeIsoJour(fin)};
   if(!ref)financeQuinzaineCache={cle,q};

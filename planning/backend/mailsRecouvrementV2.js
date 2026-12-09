@@ -8,8 +8,8 @@
 //  Principe :
 //  - classerFactures() : même classement que le mail actuel (mêmes exclusions, Trello prime,
 //    statut choisi à la main prioritaire), plus le détail des échéances non réglées.
-//  - Chaque lundi, l'objectif de la semaine est figé ; le lundi de semaine ISO impaire,
-//    celui de la quinzaine aussi (même quinzaine que le dashboard, règle semaine 53 comprise).
+//  - Chaque lundi, l'objectif de la semaine et celui de la quinzaine (15 jours glissants, même
+//    quinzaine que le dashboard) sont figés. (Avant le 09/12/2026 : quinzaine le lundi impair.)
 //    Si le serveur démarre en cours de période, l'objectif est figé le jour même (« partiel »).
 //  - Chaque passage compare le reste dû de chaque facture de l'objectif à celui du jour où
 //    l'objectif a été figé : ce qui a baissé est « rentré » ; une facture passée en litige,
@@ -43,15 +43,15 @@ function semaineIso(s) {
   const j = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - j);
   return Math.ceil(((t - new Date(Date.UTC(t.getUTCFullYear(), 0, 1))) / 86400000 + 1) / 7);
 }
-// Semaine : lundi → dimanche (09/12/2026 : échéances du week-end comprises, les 2 semaines couvrent la quinzaine). Quinzaine : lundi de semaine ISO impaire → dimanche S+1
-// (identique à financeQuinzaine() du dashboard et au mail actuel).
+// Semaine : lundi → dimanche (09/12/2026 : échéances du week-end comprises). Quinzaine : du lundi au
+// dimanche de la semaine suivante, repartant CHAQUE lundi (09/12/2026, la compta reçoit le fichier des
+// 15 prochains jours tous les lundis), identique à financeQuinzaine() du dashboard et au mail actuel.
 function periodes(jour) {
   const lundi = ajouterJours(jour, -((jourSemaine(jour) + 6) % 7));
-  const lundiQ = semaineIso(lundi) % 2 === 0 ? ajouterJours(lundi, -7) : lundi;
+  const lundiQ = lundi; // (09/12/2026) quinzaine glissante : repart chaque lundi
   return {
     semaine: { cle: `semaine:${lundi}`, type: 'semaine', debut: lundi, fin: ajouterJours(lundi, 6), finTravail: ajouterJours(lundi, 4) },
     quinzaine: { cle: `quinzaine:${lundiQ}`, type: 'quinzaine', debut: lundiQ, fin: ajouterJours(lundiQ, 13), finTravail: ajouterJours(lundiQ, 11) },
-    lundiImpair: lundi === lundiQ,
   };
 }
 
@@ -380,11 +380,12 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
   }
   function blocRetard(cl, jour) {
     const l = cl.filter((f) => f.categorie === 'retard').map((f) => ({ ...f, montant: f.reste })).sort((a, b) => b.joursRetard - a.joursRetard || b.montant - a.montant);
-    const debutQ = periodes(jour).quinzaine.debut; // (07/12/2026) relancée depuis le début de la quinzaine
-    const recent = (f) => f.derniereRelance && String(f.derniereRelance).slice(0, 10) >= debutQ;
+    // (09/12/2026) Relancée = relance notée pour l'échéance en cours (au plus tôt 14 jours avant la 1re échéance
+    // non réglée) : reste « relancée » jusqu'au paiement, comme dans le dashboard.
+    const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5); return !e || String(f.derniereRelance).slice(0, 10) >= ajouterJours(e.date, -14); };
     const nb = l.filter((f) => f.promesse || recent(f)).length;
     const tag = (f) => (f.promesse ? badge('#dcfce7', '#15803d', f.datePromesse ? `promesse ${dateFr(f.datePromesse)}` : 'promesse') : recent(f) ? badge('#e0e7ff', '#3730a3', `relancée ${dateFr(String(f.derniereRelance).slice(0, 10))}`) : '');
-    return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} dans la quinzaine ou en promesse`)
+    return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} pour leur échéance ou en promesse`)
       + (l.length ? l.slice(0, MAX_LIGNES).map((f) => ligneFacture(f, `${f.joursRetard} j de retard`, COUL.retard, tag(f))).join('') + plus(l, 'en retard') : vide('Aucune facture en retard.'));
   }
   function blocEcheances(cl, du, au, titre, sous) {
@@ -421,12 +422,10 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const auj = somme(actives(cl).map((f) => ({ montant: duLe(f, jour) })));
     const haut = tableau('Objectifs et ce qu’il y a à recouvrer', [lObjQuinz(quinz, true), lObjSem(sem, true), lRentreHier(x.rentreHier, jour), lAujourdhui(jour, auj, false), lRetard(cl, photo7), lEncours(cl, photo7)]);
     const demain = ajouterJours(jour, 1);
-    const dernier = p.lundiImpair
-      ? blocEcheances(cl, demain, p.quinzaine.fin, 'Prochaines échéances — 15 jours', `du ${dateFr(demain)} au ${dateFr(p.quinzaine.fin)} · la plus proche en premier`)
-      : blocEcheances(cl, demain, p.semaine.fin, 'Échéances de la semaine', `du ${dateFr(demain)} au ${dateFr(p.semaine.fin)} · la plus proche en premier`);
+    const dernier = blocEcheances(cl, demain, p.quinzaine.fin, 'Prochaines échéances — 15 jours', `du ${dateFr(demain)} au ${dateFr(p.quinzaine.fin)} · la plus proche en premier`);
     const corps = blocRentreHier(x.rentreHier, jour) + blocAujourdhui(cl, jour) + blocRetard(cl, jour) + dernier;
     const sujet = `💶 Recouvrement lundi ${dateFr(jour)} — objectif quinzaine ${quinz ? fmt(quinz.montant) : '—'} · objectif semaine ${sem ? fmt(sem.montant) : '—'}`;
-    const sousTitre = `Lundi ${dateFr(jour)} · ${p.lundiImpair ? `début de quinzaine (semaine ${semaineIso(jour)})` : `2e semaine de la quinzaine (semaine ${semaineIso(jour)})`}`;
+    const sousTitre = `Lundi ${dateFr(jour)} · quinzaine du ${dateFr(p.quinzaine.debut)} au ${dateFr(p.quinzaine.fin)} (semaine ${semaineIso(jour)})`;
     return { sujet, html: enveloppe(sousTitre, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : statuts Trello non appliqués, objectifs non mis à jour.') };
   }
   function mailQuotidien(jour, x) {
