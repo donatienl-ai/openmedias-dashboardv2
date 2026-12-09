@@ -43,13 +43,13 @@ function semaineIso(s) {
   const j = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - j);
   return Math.ceil(((t - new Date(Date.UTC(t.getUTCFullYear(), 0, 1))) / 86400000 + 1) / 7);
 }
-// Semaine : lundi → vendredi. Quinzaine : lundi de semaine ISO impaire → dimanche S+1
+// Semaine : lundi → dimanche (09/12/2026 : échéances du week-end comprises, les 2 semaines couvrent la quinzaine). Quinzaine : lundi de semaine ISO impaire → dimanche S+1
 // (identique à financeQuinzaine() du dashboard et au mail actuel).
 function periodes(jour) {
   const lundi = ajouterJours(jour, -((jourSemaine(jour) + 6) % 7));
   const lundiQ = semaineIso(lundi) % 2 === 0 ? ajouterJours(lundi, -7) : lundi;
   return {
-    semaine: { cle: `semaine:${lundi}`, type: 'semaine', debut: lundi, fin: ajouterJours(lundi, 4) },
+    semaine: { cle: `semaine:${lundi}`, type: 'semaine', debut: lundi, fin: ajouterJours(lundi, 6), finTravail: ajouterJours(lundi, 4) },
     quinzaine: { cle: `quinzaine:${lundiQ}`, type: 'quinzaine', debut: lundiQ, fin: ajouterJours(lundiQ, 13), finTravail: ajouterJours(lundiQ, 11) },
     lundiImpair: lundi === lundiQ,
   };
@@ -76,6 +76,8 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     'ALTER TABLE recouvrement_objectif_factures ADD COLUMN ajoute REAL DEFAULT 0',
     'ALTER TABLE recouvrement_objectif_factures ADD COLUMN ajoute_le TEXT']) { try { db.prepare(sql).run(); } catch (e) { /* colonne déjà là */ } }
   db.prepare('UPDATE recouvrement_objectifs SET montant_initial=montant WHERE montant_initial IS NULL').run();
+  // (09/12/2026) Semaines déjà figées du lundi au vendredi : étendues au dimanche (les échéances du week-end s'ajoutent au passage suivant).
+  db.prepare("UPDATE recouvrement_objectifs SET fin=date(debut, '+6 days') WHERE type='semaine' AND fin=date(debut, '+4 days')").run();
   db.prepare(`CREATE TABLE IF NOT EXISTS recouvrement_photos_v2 (
     jour TEXT PRIMARY KEY, en_retard REAL, nb_retard INTEGER, encours REAL, nb_encours INTEGER)`).run();
   db.prepare(`CREATE TABLE IF NOT EXISTS recouvrement_photos_factures (
@@ -434,7 +436,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
       ligneT(COUL.vert, 'Rentré sur l’objectif', [`Paiements reçus sur les factures de l’objectif, du ${dateFr(s.fige_le)} à ce soir 18 h.`, `${pct(s.rentre, s.montant)} % de l’objectif atteint.`], s.rentre, { fond: '#f0fdf4', grand: true, barre: pct(s.rentre, s.montant) }),
       ligneT(COUL.retard, 'Reste à faire rentrer', [`= Objectif de la ${quoi} − rentré du ${dateFr(s.fige_le)} à ce soir 18 h (${fmt(s.rentre)}) − passé en litige, report projet ou douteux depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, finTxt], s.reste),
     ] : [ligneT(coul, 'Objectif', ['Pas d’objectif fixé pour cette période.'], null)]);
-    const haut = recap(sem, 'semaine', COUL.sem, `Récap de la semaine · du lundi ${dateFr(p.semaine.debut)} au vendredi ${dateFr(p.semaine.fin)}`, 'Le détail des factures rentrées et sorties est plus bas.')
+    const haut = recap(sem, 'semaine', COUL.sem, `Récap de la semaine · du lundi ${dateFr(p.semaine.debut)} au vendredi ${dateFr(p.semaine.finTravail)}`, 'Le détail des factures rentrées et sorties est plus bas.')
       + recap(quinz, 'quinzaine', COUL.quinz, `Récap de la quinzaine · du lundi ${dateFr(p.quinzaine.debut)} au vendredi ${dateFr(p.quinzaine.finTravail)}`, jour >= p.quinzaine.finTravail ? 'Fin de la quinzaine aujourd’hui.' : `Fin de la quinzaine le vendredi ${dateFr(p.quinzaine.finTravail)}.`);
     const rentres = sem ? sem.lignes.filter((l) => l.rentre > 0.5).map((l) => ({ numero: l.numero, client: l.client, montant: l.rentre, partiel: l.rentre < l.montant_objectif - 0.5, objectif: l.montant_objectif, payeLe: l.paye_le, resteFacture: l.reste_actuel })).sort((a, b) => b.montant - a.montant) : [];
     const sortis = sem ? sem.lignes.filter((l) => l.sorti > 0.5) : [];
