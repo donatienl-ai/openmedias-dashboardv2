@@ -229,12 +229,19 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
         if (resteActuel > resteInitial + 0.5 && cat !== 'annulee') resteInitial = resteActuel + rentre; // reste revu à la hausse : le rentré déjà constaté est gardé
         else if (cat !== 'annulee') rentre = Math.min(l.montant_objectif, Math.max(0, resteInitial - resteActuel));
         let montantObj = l.montant_objectif; let ajoute = l.ajoute || 0; let ajouteLe = l.ajoute_le;
-        const motif = { litige: 'litige', report: 'report projet', douteux: 'douteux', annulee: 'annulée (avoir)' }[cat] || null;
+        let motif = { litige: 'litige', report: 'report projet', douteux: 'douteux', annulee: 'annulée (avoir)' }[cat] || null;
+        let sorti = motif ? Math.max(0, montantObj - rentre) : 0;
         if (!motif && f) {
           const besoin = rentre + attendu(f);
           if (besoin > montantObj + 0.5) { const d = Math.round((besoin - montantObj) * 100) / 100; montantObj += d; ajoute += d; ajouteLe = jour; ajout += d; }
+          else if (besoin < montantObj - 0.5) {
+            // (09/12/2026) Échéance décalée après la fin de la période (ou promesse datée après) sans paiement :
+            // le montant sort du reste ; il revient si la date est ramenée dans la période.
+            sorti = Math.round((montantObj - besoin) * 100) / 100;
+            const apres = (f.echeances || []).map((e) => e.date).filter((d) => d > fin).sort()[0];
+            motif = f.datePromesse && f.datePromesse > fin ? `promesse au ${dateFr(f.datePromesse)}` : apres ? `reportée au ${dateFr(apres)}` : 'reportée après la période';
+          }
         }
-        const sorti = motif ? Math.max(0, montantObj - rentre) : 0;
         const payeLe = rentre > (l.rentre || 0) + 0.5 ? jour : l.paye_le;
         maj.run(resteInitial, montantObj, ajoute, ajouteLe, resteActuel, rentre, sorti, motif, motif ? (l.sorti_le || jour) : null, payeLe, jour, cle, l.facture_id);
       }
@@ -347,7 +354,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
   const lObjQuinz = (o, fond) => ligneT(COUL.quinz, 'Objectif de la quinzaine', [`= Factures en retard le ${dateFr(o && o.fige_le)} + échéances du ${dateFr(o && o.debut)} au ${dateFr(o && o.fin)}.`, ajouts(o), `${fige(o)} ${HORS}`], o ? o.montant : null, fond ? { fond: '#f5f3ff' } : {});
   const lObjSem = (o, fond) => ligneT(COUL.sem, 'Objectif de la semaine', [`= Factures en retard le ${dateFr(o && o.fige_le)} + échéances du ${dateFr(o && o.debut)} au ${dateFr(o && o.fin)}.`, ajouts(o), `${fige(o)} ${HORS}`], o ? o.montant : null, fond ? { fond: '#eef2ff' } : {});
   const lAujourdhui = (jour, montant, fort) => ligneT(COUL.auj, 'Aujourd’hui', [`Reste dû des factures à échéance ce ${JOURS[jourSemaine(jour)]} ${dateFr(jour)}.`, 'Acomptes d’échéancier du jour inclus.'], montant, fort ? { fond: '#fff7ed', grand: true } : {});
-  const lReste = (s, quoi, coul, debutTxt, jusqua) => ligneT(coul, `Reste de la ${quoi}`, [`= Objectif de la ${quoi} − rentré du ${debutTxt} à ${jusqua} (${fmt(s.rentre)}) − passé en litige, report projet ou douteux depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, 'Recalculé chaque matin. Ce qui n’est pas rentré les jours précédents y reste compté.'], s.reste);
+  const lReste = (s, quoi, coul, debutTxt, jusqua) => ligneT(coul, `Reste de la ${quoi}`, [`= Objectif de la ${quoi} − rentré du ${debutTxt} à ${jusqua} (${fmt(s.rentre)}) − passé en litige, report projet, douteux ou échéance reportée après la période depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, 'Recalculé chaque matin. Ce qui n’est pas rentré les jours précédents y reste compté.'], s.reste);
   const lRetard = (cl, photo7) => { const v = somme(cl.filter((f) => f.categorie === 'retard'), 'reste'); return ligneT(COUL.retard, 'En retard', ['Reste dû des factures dont l’échéance est passée, avec ou sans promesse de paiement.', `Acomptes d’échéancier échus inclus. ${HORS}`], v, { pill: evolution(v, photo7 && photo7.en_retard, photo7 && photo7.jour) }); };
   const lEncours = (cl, photo7) => { const v = somme(cl.filter((f) => ['retard', 'a_venir', 'pdt'].includes(f.categorie)), 'reste'); return ligneT(COUL.encours, 'Encours total', ['Reste dû de toutes les factures, en retard ou à venir, quelle que soit la date d’échéance.', HORS], v, { pill: evolution(v, photo7 && photo7.encours, photo7 && photo7.jour) }); };
 
@@ -434,7 +441,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const recap = (s, quoi, coul, titre, finTxt) => tableau(titre, s ? [
       ligneT(coul, quoi === 'semaine' ? 'Objectif fixé lundi' : 'Objectif fixé au début de la quinzaine', [`= Factures en retard le ${dateFr(s.fige_le)} + échéances du ${dateFr(s.debut)} au ${dateFr(s.fin)}.`, ajouts(s), `${fige(s)} ${HORS}`], s.montant),
       ligneT(COUL.vert, 'Rentré sur l’objectif', [`Paiements reçus sur les factures de l’objectif, du ${dateFr(s.fige_le)} à ce soir 18 h.`, `${pct(s.rentre, s.montant)} % de l’objectif atteint.`], s.rentre, { fond: '#f0fdf4', grand: true, barre: pct(s.rentre, s.montant) }),
-      ligneT(COUL.retard, 'Reste à faire rentrer', [`= Objectif de la ${quoi} − rentré du ${dateFr(s.fige_le)} à ce soir 18 h (${fmt(s.rentre)}) − passé en litige, report projet ou douteux depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, finTxt], s.reste),
+      ligneT(COUL.retard, 'Reste à faire rentrer', [`= Objectif de la ${quoi} − rentré du ${dateFr(s.fige_le)} à ce soir 18 h (${fmt(s.rentre)}) − passé en litige, report projet, douteux ou échéance reportée après la période depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, finTxt], s.reste),
     ] : [ligneT(coul, 'Objectif', ['Pas d’objectif fixé pour cette période.'], null)]);
     const haut = recap(sem, 'semaine', COUL.sem, `Récap de la semaine · du lundi ${dateFr(p.semaine.debut)} au vendredi ${dateFr(p.semaine.finTravail)}`, 'Le détail des factures rentrées et sorties est plus bas.')
       + recap(quinz, 'quinzaine', COUL.quinz, `Récap de la quinzaine · du lundi ${dateFr(p.quinzaine.debut)} au vendredi ${dateFr(p.quinzaine.finTravail)}`, jour >= p.quinzaine.finTravail ? 'Fin de la quinzaine aujourd’hui.' : `Fin de la quinzaine le vendredi ${dateFr(p.quinzaine.finTravail)}.`);
@@ -445,7 +452,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     let corps = titreBloc(COUL.vert, 'Ce qui est rentré cette semaine', rentres.length, somme(rentres), 'sur l’objectif · du plus gros au plus petit · date = jour où le paiement a été constaté dans Pennylane')
       + (rentres.length ? rentres.slice(0, MAX_LIGNES).map((r) => ligneFacture(r, r.partiel ? `réglée en partie, constaté ${constate(r.payeLe)} (${fmt(r.montant)} sur ${fmt(r.objectif)})` : `${r.resteFacture > 0.5 ? 'échéance réglée' : 'réglée'}, constaté ${constate(r.payeLe)}`, COUL.vert, r.partiel ? badge('#fef9c3', '#854d0e', 'partiel') : '')).join('') + plus(rentres, 'rentrées') : vide('Rien de rentré sur l’objectif cette semaine.'));
     if (hors.length) corps += `<tr><td style="padding:8px 4px 0;font-size:12px;color:#64748b">Rentré aussi hors objectif (paiement en avance) : ${hors.slice(0, 6).map((r) => `${lien(r.numero)} ${esc(r.client)} (${fmt(r.montant)})`).join(' ; ')}${hors.length > 6 ? ` ; + ${hors.length - 6} autres` : ''}.</td></tr>`;
-    if (sortis.length) corps += `<tr><td style="padding:4px 4px 8px;font-size:12px;color:#64748b">Sorti sans paiement : ${sortis.map((l) => `${lien(l.numero)} ${esc(l.client)} (${fmt(l.sorti)}, ${esc(l.sorti_motif)} depuis le ${dateFr(l.sorti_le)})`).join(' ; ')}.</td></tr>`;
+    if (sortis.length) corps += `<tr><td style="padding:4px 4px 8px;font-size:12px;color:#64748b">Sorti sans paiement : ${sortis.map((l) => `${lien(l.numero)} ${esc(l.client)} (${fmt(l.sorti)}, ${/^(reportée|promesse)/.test(l.sorti_motif || '') ? `${esc(l.sorti_motif)}, constaté le ${dateFr(l.sorti_le)}` : `${esc(l.sorti_motif)} depuis le ${dateFr(l.sorti_le)}`})`).join(' ; ')}.</td></tr>`;
     const sujet = `💶 Recouvrement — récap de la semaine du ${dateFr(p.semaine.debut)} : ${sem ? `${fmt(sem.rentre)} rentrés sur ${fmt(sem.montant)} (${pct(sem.rentre, sem.montant)} %)` : 'pas d’objectif'}`;
     return { sujet, html: enveloppe(`Vendredi ${dateFr(jour)} · récap de la semaine et de la quinzaine`, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : chiffres non mis à jour.') };
   }
