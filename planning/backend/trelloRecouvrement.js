@@ -433,6 +433,39 @@ function memeClient(a, b) {
   return communs / Math.max(ta.length, tb.size) >= 0.6;
 }
 const extrait = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 160);
+// (09/12/2026, Marion) Commentaire qui dit qu'une facture est annulée ou refaite (« F7500 annulée et refaite en F7612 »,
+// « facture annulée », « annulation de la facture F7500 », « refaite »). Renvoie les numéros annulés (pas la nouvelle
+// facture citée après « en / par / nouvelle »), et sansNumero = la facture de la carte quand aucun numéro n'est cité.
+// Jamais : prélèvement GCL, tournage, rendez-vous, virement ou relance annulés, avoir annulé, négation.
+const RE_MOT_ANNUL = /^(?:\s|est|a\s+[ée]t[ée]|ont\s+[ée]t[ée]|bien|donc|:|-|,)*(annul[ée]e?s?|refai(?:te|t)s?|re-?faite?s?|remplac[ée]e?s?|r[ée][ée]dit[ée]e?s?|r[ée]-?[ée]mise?s?)\b/i;
+function annulationsDansCommentaire(texte) {
+  let t = String(texte || '').replace(/@[\w.-]+/g, ' ').replace(/[*_#]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const out = { annulees: new Set(), sansNumero: false };
+  if (!/annul|refai|re-?fait|remplac|r[ée][ée]dit|r[ée]-?[ée]mis/i.test(t)) return out;
+  if (/\b(pas|plus|jamais)\s+(\S+\s+)?(annul|refai|remplac)|ne\s+(pas|plus)\s+annul|[àa]\s+annuler|\?/i.test(t)) return out;
+  // ce qui est annulé n'est pas une facture (prélèvement GCL, tournage, rendez-vous, virement, relance, avoir) : on retire ce bout
+  t = t.replace(/\b(gcl|cgl|gocardless|pr[ée]l[èe]vements?|rubypayeur|tournage|rdv|rendez-vous|r[ée]union|virement|relance|mandat)\b[^.,;\n]{0,30}annul\w*|annul\w*\s+(le\s+|du\s+|de\s+l[ae']\s*)?(gcl|cgl|pr[ée]l[èe]vement|tournage|rdv|rendez-vous|virement|relance|mandat)\w*|annule\s+(l['’]\s*)?avoir|avoir\s+(\S+\s+)?annul\w*/gi, ' ');
+  // « Nouvelle facture F7612 (remplace F7500) » : c'est F7500 qui est annulée
+  for (const r of t.matchAll(/\bremplace\s+(la\s+)?(facture\s+)?(n°\s*)?F\s?-?(\d{4,5})\b/gi)) out.annulees.add('F' + r[4]);
+  const re = /\bF\s?-?(\d{4,5})\b/gi; let m; let nb = 0;
+  while ((m = re.exec(t))) {
+    nb++;
+    const n = 'F' + m[1];
+    const apres = t.slice(m.index + m[0].length, m.index + m[0].length + 50).split(/\bF\s?-?\d{4,5}\b/i)[0];
+    const avant = t.slice(Math.max(0, m.index - 45), m.index);
+    if (/\b(en|par|nouvelle(\s+facture)?|nouvelles?|→|>|remplac[ée]e?\s+par|refaite?\s+en)\s*(la\s+)?(facture\s+)?(n°\s*)?$/i.test(avant)) continue;
+    if (RE_MOT_ANNUL.test(apres) || /(annul\w*|refai\w*|r[ée][ée]dit\w*)\s+(de\s+)?(la\s+|l['’]\s*)?(facture\s+)?(n°\s*)?$/i.test(avant)) out.annulees.add(n);
+  }
+  if (!nb && (/\bfact(ure)?s?\.?\s+(\S+\s+){0,3}?(annul|refai|re-?fait|remplac|r[ée][ée]dit|r[ée]-?[ée]mis)/i.test(t) || /(annul\w*|refai\w*|r[ée][ée]dit\w*)\s+(de\s+)?(la\s+|l['’]\s*)?facture/i.test(t))) out.sansNumero = true;
+  return out;
+}
+// Date d'un paiement écrite dans le commentaire (« soldée le 08/12 », « virement reçu le 08/12/2026 ») ; sinon null.
+function datePaiementDansCommentaire(texte, dateCom) {
+  const d = String(texte || '').match(/(re[çc]us?|r[ée]gl[ée]e?s?|pay[ée]e?s?|sold[ée]e?s?|encaiss[ée]e?s?|effectu[ée]e?s?)\s+le\s+(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?/i);
+  if (!d) return null;
+  let a = d[4] ? Number(d[4]) : Number(String(dateCom || '').slice(0, 4)); if (a < 100) a += 2000;
+  return dateIsoFR(d[2], d[3], String(a));
+}
 const dateFR = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}` : '');
 
 // ── Croisement Trello × Pennylane (simulation, ne change rien) ───────────────
@@ -909,8 +942,12 @@ function construireRapportComplet(db) {
   rapport.etiquettesFactures = []; // étiquettes Trello « recouvrement » de chaque facture, pour l'affichage et la recherche
   rapport.virementsEch = []; // 07/12/2026 : « virement reçu » sur facture en plusieurs échéances
   rapport.promesses = []; // 07/12/2026 : dernière promesse de paiement / avis de virement par facture
+  rapport.annulationsComms = []; // 09/12/2026 : facture annulée / refaite d'après un commentaire Trello
+  rapport.soldesComms = []; // 09/12/2026 : dates des paiements notés en commentaire (« soldée le », « virement reçu »)
   rapport.paiementsEch = []; // 01/12/2026 : échéances réglées notées « n/m le JJ/MM/AAAA » par la compta
   rapport.gcl = []; // 25/11/2026 : factures des cartes « GCL » (prélèvement GoCardless) + dates de prélèvement prévues
+  const nbFacturesParCarte = new Map(); // (09/12/2026) carte → nombre de factures rattachées (payées comprises)
+  for (const [, ents] of cartesDeFacture) for (const id of new Set(ents.map((x) => x.carte.id))) nbFacturesParCarte.set(id, (nbFacturesParCarte.get(id) || 0) + 1);
   const facturesOuvertesParCarte = new Map(); // carte → factures encore dues (un plan GCL ne s'applique qu'à une facture seule)
   for (const [fid, ents] of cartesDeFacture) for (const { carte } of ents) {
     const f0 = parIdFacture.get(String(fid)); if (!f0 || carte.closed || restant(f0) <= 1 || f0.status === 'cancelled') continue;
@@ -1119,6 +1156,21 @@ function construireRapportComplet(db) {
         let nbEch = 0; if (plusieurs && echeancesLib) { try { nbEch = (echeancesLib.lireAcomptes(f.special_mention || '', Number(f.amount)) || []).length; } catch (e) { nbEch = 0; } }
         for (const p of paiementsEcheances(tousComms.get(carte.id) || [])) if (!plusieurs || p.m === nbEch) ps.push(p); }
       if (ps.length) rapport.paiementsEch.push({ id: f.id, p: ps });
+      // (09/12/2026, Marion) « il faut aussi se fier aux commentaires » : facture annulée ou refaite, et date des
+      // paiements notés (« soldée le 08/12 », « virement reçu »). Commentaire qui cite cette facture, ou sans numéro
+      // sur une carte qui ne porte que cette facture.
+      { const vus3 = new Set(); let annul = null; const pays = [];
+        for (const { carte } of entrees) { if (vus3.has(carte.id)) continue; vus3.add(carte.id);
+          const seule = (nbFacturesParCarte.get(carte.id) || 0) <= 1;
+          for (const c of (tousComms.get(carte.id) || [])) {
+            if (!c.date || /^\[Pi[èe]ce jointe/.test(c.texte || '') || c.date.slice(0, 10) < String(f.date_emission || '')) continue;
+            const n = numerosDans(c.texte); if (n.size ? !n.has(num) : !seule) continue;
+            const an = annulationsDansCommentaire(c.texte);
+            if (an.annulees.has(num) || (an.sansNumero && seule)) { if (!annul || c.date > annul.date) annul = { date: c.date.slice(0, 10), texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')), a: c.auteur || '' }; continue; }
+            if (estPaiement(c.texte) && (!multiEch || couvreLeReste(c.texte))) pays.push(datePaiementDansCommentaire(c.texte, c.date) || c.date.slice(0, 10));
+          } }
+        if (annul) rapport.annulationsComms.push(Object.assign({ id: f.id }, annul));
+        if (pays.length) rapport.soldesComms.push({ id: f.id, d: [...new Set(pays)].sort() }); }
       // (07/12/2026) « virement reçu » sur une facture en plusieurs échéances : l'écran solde l'échéance en
       // cours. Ignoré s'il est noté à 7 jours près d'un « n/m le JJ/MM/AAAA » (même paiement noté deux fois).
       if (multiEch) { const vs = []; const vus2 = new Set();
@@ -1335,7 +1387,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
       // (03/11/2026) Groupe SCP retiré du dashboard : ses avoirs non plus (ex. F7213).
       const pieceScp = new Set(db.prepare("SELECT i.invoice_number AS n FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id WHERE c.name LIKE '%SCP%'").all().map((x) => String(x.n)));
       const aVerifier = items.filter((x) => x.facture !== 'F5885' && !pieceScp.has(String(x.facture)) && !classees.has(String(x.id)));
-      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], promesses: r.promesses || [], virementsEch: r.virementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details, paiements: x.paiements || [] })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
+      res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], annulationsComms: r.annulationsComms || [], soldesComms: r.soldesComms || [], promesses: r.promesses || [], virementsEch: r.virementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details, paiements: x.paiements || [] })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
     } catch (e) {
       res.status(500).json({ error: e.message });
     }
@@ -1367,6 +1419,8 @@ module.exports.planGcl = planGcl;
 module.exports.analyserCommentaireRelance = analyserCommentaireRelance;
 module.exports.estVirementRecu = estVirementRecu;
 module.exports.paiementsEcheances = paiementsEcheances;
+module.exports.annulationsDansCommentaire = annulationsDansCommentaire;
+module.exports.datePaiementDansCommentaire = datePaiementDansCommentaire;
 module.exports.numerosDans = numerosDans;
 module.exports._etat = etat;
 module.exports._construireRapport = construireRapport;
