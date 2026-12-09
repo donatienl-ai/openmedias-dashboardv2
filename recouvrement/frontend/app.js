@@ -383,7 +383,42 @@ if(envoyer){ const d=JSON.parse(t); showToast(`Mail ${d.jour?`du ${String(d.jour
 else if(fen){ fen.location=URL.createObjectURL(new Blob([t],{type:'text/html'})); }
 }catch(e){ if(fen)fen.close(); showToast(e.message||'Erreur','error'); }
 }
-async function loadFinance(){ await refreshFinanceInvoices(); loadFinanceAVerifier(); }
+async function loadFinance(){ await refreshFinanceInvoices(); loadFinanceAVerifier(); loadFinanceObjectifs(); }
+// (09/12/2026, Marion) Carte « Objectif quinzaine » : mêmes chiffres que le mail du lundi (objectif figé le
+// lundi 9 h 05 + ajouts, rentré, sorti), calculés par le serveur. Ne suit pas les filtres de l'écran.
+let financeObjectifs=null;
+async function loadFinanceObjectifs(){
+  try{ const r=await fetch(`${API}/finance/recouvrement/objectifs`,{headers:financeHeaders()}); if(!r.ok)return;
+    financeObjectifs=await r.json(); renderFinanceKpis(computeFinanceKpisFromCache()); }catch(e){}
+}
+function financeObjectifCarteHtml(){
+  const o=financeObjectifs, q=o&&o.quinzaine, s=o&&o.semaine, jj=(d)=>formatDateFR(d).slice(0,5);
+  const per=o&&o.periodeQuinzaine?`du ${jj(o.periodeQuinzaine.debut)} au ${jj(o.periodeQuinzaine.fin)}`:'';
+  const eyebrow=(t)=>`<div class="kpi-eyebrow" title="${financeEscHtml(t)}"><span class="dot" style="background:#7c3aed"></span>Objectif quinzaine ⓘ</div>`;
+  if(!o)return `<div class="kpi-card">${eyebrow('Chargement…')}<div class="kpi-val" style="color:var(--text-muted)">…</div><div class="kpi-lbl">Chargement</div></div>`;
+  if(!q)return `<div class="kpi-card">${eyebrow('L’objectif de la quinzaine est figé chaque lundi à 9 h 05, en même temps que le mail du lundi.')}<div class="kpi-val" style="color:var(--text-muted)">—</div><div class="kpi-lbl">${per?per+' · ':''}fixé lundi à 9 h 05</div></div>`;
+  const pct=q.montant>0?Math.min(100,Math.round(q.rentre/q.montant*100)):0;
+  const t=[`Retards + échéances jusqu'au ${jj(q.fin)}, figés le ${jj(q.figeLe)} (même montant que le mail du lundi)`+(q.ajoute>0.5?`, + ${fmtCA(q.ajoute)} ajoutés depuis (${q.nbAjouts} facture${q.nbAjouts>1?'s':''})`:'')+'.',
+    q.partiel?'Figé en cours de période : les paiements reçus avant ce jour ne sont pas comptés.':'',
+    'Hors litiges, reports projet et douteux. Ne suit pas les filtres de l’écran.',
+    `Rentré : ${fmtCA(q.rentre)} (${pct} %) · sorti sans paiement : ${fmtCA(q.sorti)} · reste à faire rentrer : ${fmtCA(q.reste)}.`,
+    s?`Semaine du ${jj(s.debut)} au ${jj(s.fin)} : ${fmtCA(s.rentre)} rentrés sur ${fmtCA(s.montant)} (${s.montant>0?Math.round(s.rentre/s.montant*100):0} %).`:'',
+    'Cliquer pour voir les factures de l’objectif.'].filter(Boolean).join('\n');
+  return `<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherObjectif()" title="${financeEscHtml(t)}">${eyebrow(t)}<div class="kpi-val" title="${fmtCA(q.montant)}">${fmtCACompact(q.montant)}</div><div class="kpi-lbl">Du ${jj(q.debut)} au ${jj(q.fin)} · fixé à ${fmtCACompact(q.montantInitial)} le ${jj(q.figeLe)}</div><div style="height:6px;border-radius:3px;background:var(--surface2);overflow:hidden;margin-top:8px"><div style="width:${pct}%;height:100%;background:#16a34a"></div></div><div class="kpi-lbl" style="margin-top:6px"><strong style="color:#15803d">Rentré ${fmtCACompact(q.rentre)} · ${pct} %</strong> · reste ${fmtCACompact(q.reste)}</div></div>`;
+}
+function financeAfficherObjectif(){
+  const q=financeObjectifs&&financeObjectifs.quinzaine; if(!q)return; const jj=(d)=>formatDateFR(d).slice(0,5);
+  const lignes=[...q.factures].map((f)=>({...f,reste:Math.max(0,f.objectif-f.rentre-f.sorti)})).sort((a,b)=>b.reste-a.reste||b.objectif-a.objectif);
+  const etat=(f)=>f.sorti>0.5?`Sorti : ${financeEscHtml(f.motif||'')}`:f.reste<=0.5?`Rentré${f.payeLe?' le '+jj(f.payeLe):''}`:f.rentre>0.5?`Rentré en partie${f.payeLe?' le '+jj(f.payeLe):''}`:'À faire rentrer';
+  document.getElementById('modal-title').textContent=`Objectif de la quinzaine · du ${jj(q.debut)} au ${jj(q.fin)}`;
+  document.getElementById('modal-body').innerHTML=`<p style="margin:0 0 12px;font-size:13px;color:var(--text-dim)">Fixé à <strong>${fmtCA(q.montantInitial)}</strong> le ${jj(q.figeLe)}${q.ajoute>0.5?` + ${fmtCA(q.ajoute)} ajoutés`:''} = <strong>${fmtCA(q.montant)}</strong> · rentré ${fmtCA(q.rentre)} · sorti ${fmtCA(q.sorti)} · reste ${fmtCA(q.reste)}</p>
+<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.4px"><th style="padding:6px">Facture</th><th style="padding:6px">Client</th><th style="padding:6px;text-align:right">Objectif</th><th style="padding:6px;text-align:right">Rentré</th><th style="padding:6px;text-align:right">Reste</th><th style="padding:6px">État</th></tr></thead><tbody>
+${lignes.map((f)=>{ const inv=financeInvoicesCache.find((i)=>String(i.invoiceNumber||'')===String(f.numero));
+  return `<tr style="border-top:1px solid var(--border-soft)"><td style="padding:6px">${inv?`<button type="button" class="finance-invoice-link" onclick="closeModal();openFinanceInvoiceDetail('${financeEscHtml(inv.id)}')">${financeEscHtml(f.numero)}</button>`:financeEscHtml(f.numero)}${f.ajoute>0.5?' <span style="font-size:10px;color:var(--text-muted)">ajoutée</span>':''}</td><td style="padding:6px">${financeEscHtml(f.client)}</td><td style="padding:6px;text-align:right">${fmtCA(f.objectif)}</td><td style="padding:6px;text-align:right;color:#15803d">${f.rentre>0.5?fmtCA(f.rentre):'—'}</td><td style="padding:6px;text-align:right;font-weight:700">${f.reste>0.5?fmtCA(f.reste):'—'}</td><td style="padding:6px;color:var(--text-dim)">${etat(f)}</td></tr>`; }).join('')}
+</tbody></table></div>`;
+  document.getElementById('modal-footer').innerHTML='';
+  document.getElementById('modal-overlay').style.display='flex';
+}
 // « À vérifier » (14/10/2026) : constats calculés côté serveur (lecture seule).
 // L'onglet et le bloc « À vérifier » ont été retirés le 25/11/2026 (jugés inutiles
 // par la compta) ; ces données servent encore en interne (preuve « Soldée selon
@@ -871,6 +906,7 @@ const barSegs=statutSegs.map(s=>({label:s.label,pct:statutTotal?((parStatutForSe
 const rpC=((k.retardParStatut||{}).report_projet||{}).count||0, rpM=((k.retardParStatut||{}).report_projet||{}).montant||0, litC=((k.retardParStatut||{}).litige||{}).count||0, litM=((k.retardParStatut||{}).litige||{}).montant||0;
 wrap.innerHTML=`
 <div class="kpi-card"><div class="kpi-eyebrow" title="Tout ce qui reste à payer : factures en retard (quelle que soit leur ancienneté) + factures à échéance sur la période choisie. Hors litiges, douteux et reports projet (montants affichés à part sous le total)."><span class="dot" style="background:var(--accent)"></span>Encours total</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures</div>${(()=>{ /* (09/12/2026, Marion) petites lignes : ce qui est sorti de l'encours */ const h=[k.nbReport>0?`hors reports projet ${fmtCACompact(k.montantReport)}`:'',k.nbLitige>0?`hors litiges ${fmtCACompact(k.montantLitige)}`:'',vueGlobale&&k.nbDouteux>0?`hors douteux ${fmtCACompact(k.montantDouteux)}`:''].filter(Boolean); return h.length?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Situation Report projet, Litige ou Douteux pour voir ces factures">${h.join(' · ')}</div>`:''; })()}</div>
+${financeObjectifCarteHtml()}
 <div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas encore relancées pour leur échéance. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>À relancer ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl" style="color:var(--text-muted)">Factures en retard ou à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}, pas encore relancées</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">+ ${k.nbRelancees} déjà relancée${k.nbRelancees>1?'s':''}, en attente de paiement · ${fmtCACompact(k.montantRelancees)} (non comptées ci-dessus)</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
 <div class="kpi-card" title="Montant en retard ÷ encours, sur les factures qu'on relance (hors reports projet) : ${k.nbFacturesEnRetard} factures en retard. Hors soldées, annulées, douteux, litiges, reports projet et pas de date de tournage."><div class="kpi-eyebrow"><span class="dot" style="background:var(--gold)"></span>Taux de retard ⓘ</div><div class="kpi-val" style="color:var(--gold)">${vueGlobale?k.tauxDeRetard+'%':'—'}</div><div class="kpi-lbl">${vueGlobale?'':'Onglet À recouvrer uniquement · '}${k.nbFacturesEnRetard} factures en retard</div></div>
 <div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:#14b8a6"></span>DSO</div><div class="kpi-val" style="color:#14b8a6">${(k.dso!=null&&financeVueGlobale())?k.dso+'j':'—'}</div><div class="kpi-lbl">${financeVueGlobale()?'':'Calculé sur l\'onglet Toutes uniquement · '}Délai moyen de paiement (${(financePeriodFrom||financePeriodTo)?`période sélectionnée, ${k.periodJours}j`:`${k.periodJours}j glissants`})</div></div>
