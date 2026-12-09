@@ -14,6 +14,10 @@
 //  - Chaque passage compare le reste dû de chaque facture de l'objectif à celui du jour où
 //    l'objectif a été figé : ce qui a baissé est « rentré » ; une facture passée en litige,
 //    report projet, douteux (ou annulée) est « sortie ».
+//  - (09/12/2026) L'objectif peut grossir, jamais baisser : chaque passage ajoute ce qui est
+//    apparu depuis le figeage dans la période (nouvelle facture ou échéance, date avancée, retour
+//    de litige / report, reste dû revu à la hausse). Le montant figé reste visible (montant_initial).
+//  - (09/12/2026) Bloc « Rentré hier » : baisse du reste dû depuis le dernier mail (photos du jour).
 //  Rien n'est écrit dans Pennylane ni dans Trello.
 // ─────────────────────────────────────────────────────────────────────────────
 
@@ -67,6 +71,11 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     cle TEXT, facture_id TEXT, numero TEXT, client TEXT, montant_objectif REAL, reste_initial REAL,
     reste_actuel REAL, rentre REAL DEFAULT 0, sorti REAL DEFAULT 0, sorti_motif TEXT, sorti_le TEXT, paye_le TEXT, maj_le TEXT,
     PRIMARY KEY (cle, facture_id))`).run();
+  // (09/12/2026) Objectif évolutif : montant figé conservé + ajouts facture par facture.
+  for (const sql of ['ALTER TABLE recouvrement_objectifs ADD COLUMN montant_initial REAL',
+    'ALTER TABLE recouvrement_objectif_factures ADD COLUMN ajoute REAL DEFAULT 0',
+    'ALTER TABLE recouvrement_objectif_factures ADD COLUMN ajoute_le TEXT']) { try { db.prepare(sql).run(); } catch (e) { /* colonne déjà là */ } }
+  db.prepare('UPDATE recouvrement_objectifs SET montant_initial=montant WHERE montant_initial IS NULL').run();
   db.prepare(`CREATE TABLE IF NOT EXISTS recouvrement_photos_v2 (
     jour TEXT PRIMARY KEY, en_retard REAL, nb_retard INTEGER, encours REAL, nb_encours INTEGER)`).run();
   db.prepare(`CREATE TABLE IF NOT EXISTS recouvrement_photos_factures (
@@ -186,36 +195,60 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const partiel = jour !== periode.debut ? 1 : 0;
     const ins = db.prepare('INSERT OR IGNORE INTO recouvrement_objectif_factures (cle,facture_id,numero,client,montant_objectif,reste_initial,reste_actuel,maj_le) VALUES (?,?,?,?,?,?,?,?)');
     db.transaction(() => {
-      db.prepare('INSERT OR IGNORE INTO recouvrement_objectifs (cle,type,debut,fin,fige_le,partiel,montant) VALUES (?,?,?,?,?,?,?)')
-        .run(periode.cle, periode.type, periode.debut, periode.fin, jour, partiel, somme(lignes));
+      db.prepare('INSERT OR IGNORE INTO recouvrement_objectifs (cle,type,debut,fin,fige_le,partiel,montant,montant_initial) VALUES (?,?,?,?,?,?,?,?)')
+        .run(periode.cle, periode.type, periode.debut, periode.fin, jour, partiel, somme(lignes), somme(lignes));
       for (const { f, montant } of lignes) ins.run(periode.cle, f.id, f.numero, f.client, montant, f.reste, f.reste, jour);
     })();
     console.log(`[RECOUVREMENT v2] objectif ${periode.cle} figé le ${jour}${partiel ? ' (partiel)' : ''} : ${Math.round(somme(lignes))} € (${lignes.length} factures)`);
     return db.prepare('SELECT * FROM recouvrement_objectifs WHERE cle=?').get(periode.cle);
   }
   // Rentré / sorti, facture par facture, par rapport au jour où l'objectif a été figé.
+  // (09/12/2026) Puis ajouts : l'objectif grossit de ce qui est devenu dû dans la période depuis
+  // le figeage ; il ne baisse jamais (ce qui est payé ou sorti est déduit du reste, pas de l'objectif).
   function suivreObjectif(cle, cl, jour) {
     const parId = new Map(cl.map((f) => [f.id, f]));
+    const o0 = db.prepare('SELECT * FROM recouvrement_objectifs WHERE cle=?').get(cle);
+    const fin = o0 ? o0.fin : jour;
     const lignes = db.prepare('SELECT * FROM recouvrement_objectif_factures WHERE cle=?').all(cle);
-    const maj = db.prepare('UPDATE recouvrement_objectif_factures SET reste_actuel=?, rentre=?, sorti=?, sorti_motif=?, sorti_le=?, paye_le=?, maj_le=? WHERE cle=? AND facture_id=?');
+    const maj = db.prepare('UPDATE recouvrement_objectif_factures SET reste_initial=?, montant_objectif=?, ajoute=?, ajoute_le=?, reste_actuel=?, rentre=?, sorti=?, sorti_motif=?, sorti_le=?, paye_le=?, maj_le=? WHERE cle=? AND facture_id=?');
+    const ins = db.prepare('INSERT OR IGNORE INTO recouvrement_objectif_factures (cle,facture_id,numero,client,montant_objectif,reste_initial,reste_actuel,ajoute,ajoute_le,maj_le) VALUES (?,?,?,?,?,?,?,?,?,?)');
+    const attendu = (f) => ((f.categorie === 'retard' || f.categorie === 'a_venir') && !(f.datePromesse && f.datePromesse > fin) ? duJusqua(f, fin) : 0);
+    let ajout = 0;
     db.transaction(() => {
+      const vus = new Set();
       for (const l of lignes) {
+        vus.add(String(l.facture_id));
         const f = parId.get(String(l.facture_id));
         const cat = f ? f.categorie : 'solde';
         if (cat === 'exclue') continue; // sortie du périmètre pour une autre raison : on garde le dernier état connu
         const resteActuel = f ? Number(f.reste) || 0 : 0;
+        let resteInitial = l.reste_initial;
         let rentre = l.rentre || 0;
-        if (cat !== 'annulee') rentre = Math.min(l.montant_objectif, Math.max(0, l.reste_initial - resteActuel));
+        if (resteActuel > resteInitial + 0.5 && cat !== 'annulee') resteInitial = resteActuel + rentre; // reste revu à la hausse : le rentré déjà constaté est gardé
+        else if (cat !== 'annulee') rentre = Math.min(l.montant_objectif, Math.max(0, resteInitial - resteActuel));
+        let montantObj = l.montant_objectif; let ajoute = l.ajoute || 0; let ajouteLe = l.ajoute_le;
         const motif = { litige: 'litige', report: 'report projet', douteux: 'douteux', annulee: 'annulée (avoir)' }[cat] || null;
-        const sorti = motif ? Math.max(0, l.montant_objectif - rentre) : 0;
+        if (!motif && f) {
+          const besoin = rentre + attendu(f);
+          if (besoin > montantObj + 0.5) { const d = Math.round((besoin - montantObj) * 100) / 100; montantObj += d; ajoute += d; ajouteLe = jour; ajout += d; }
+        }
+        const sorti = motif ? Math.max(0, montantObj - rentre) : 0;
         const payeLe = rentre > (l.rentre || 0) + 0.5 ? jour : l.paye_le;
-        maj.run(resteActuel, rentre, sorti, motif, motif ? (l.sorti_le || jour) : null, payeLe, jour, cle, l.facture_id);
+        maj.run(resteInitial, montantObj, ajoute, ajouteLe, resteActuel, rentre, sorti, motif, motif ? (l.sorti_le || jour) : null, payeLe, jour, cle, l.facture_id);
       }
+      // Factures entrées dans la période depuis le figeage.
+      for (const f of cl) {
+        if (vus.has(f.id)) continue;
+        const m = Math.round(attendu(f) * 100) / 100;
+        if (m > 0.5) { ins.run(cle, f.id, f.numero, f.client, m, f.reste, f.reste, m, jour, jour); ajout += m; }
+      }
+      if (ajout > 0.5) db.prepare('UPDATE recouvrement_objectifs SET montant=montant+? WHERE cle=?').run(Math.round(ajout * 100) / 100, cle);
     })();
     const o = db.prepare('SELECT * FROM recouvrement_objectifs WHERE cle=?').get(cle);
     const ls = db.prepare('SELECT * FROM recouvrement_objectif_factures WHERE cle=?').all(cle);
     const rentre = somme(ls, 'rentre'); const sorti = somme(ls, 'sorti');
-    return { ...o, lignes: ls, rentre, sorti, reste: Math.max(0, (o ? o.montant : 0) - rentre - sorti) };
+    const ajoutes = ls.filter((l) => (l.ajoute || 0) > 0.5);
+    return { ...o, lignes: ls, rentre, sorti, ajoute: somme(ajoutes, 'ajoute'), nbAjouts: ajoutes.length, reste: Math.max(0, (o ? o.montant : 0) - rentre - sorti) };
   }
 
   // ── Photos (comparaison à 7 jours + paiements hors objectif) ──
@@ -232,6 +265,23 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
   }
   function photoIl7Jours(jour) {
     return db.prepare('SELECT * FROM recouvrement_photos_v2 WHERE jour <= ? AND jour >= ? ORDER BY jour DESC LIMIT 1').get(ajouterJours(jour, -7), ajouterJours(jour, -10)) || null;
+  }
+  // (09/12/2026) Rentré depuis le dernier mail : baisse du reste dû entre la photo du dernier jour
+  // ouvré (avant aujourd'hui) et maintenant. Litiges, reports, douteux, avoirs et annulées exclus.
+  function rentresDepuisHier(jour, cl) {
+    const ref = db.prepare("SELECT DISTINCT jour FROM recouvrement_photos_factures WHERE jour < ? AND jour >= ? ORDER BY jour DESC").all(jour, ajouterJours(jour, -7))
+      .map((x) => x.jour).find((j) => jourSemaine(j) >= 1 && jourSemaine(j) <= 5);
+    if (!ref) return { ref: null, lignes: [] };
+    const avant = new Map(db.prepare('SELECT * FROM recouvrement_photos_factures WHERE jour=?').all(ref).map((x) => [String(x.facture_id), x]));
+    const lignes = [];
+    for (const f of cl) {
+      const a = avant.get(f.id);
+      if (!a || ['litige', 'report', 'douteux', 'annulee', 'exclue'].includes(f.categorie)) continue;
+      if (['litige', 'report', 'douteux'].includes(a.categorie)) continue;
+      const baisse = (Number(a.reste) || 0) - (Number(f.reste) || 0);
+      if (baisse > 0.5) lignes.push({ ...f, montant: Math.round(baisse * 100) / 100, resteApres: Number(f.reste) || 0 });
+    }
+    return { ref, lignes: lignes.sort((x, y) => y.montant - x.montant) };
   }
   // Paiements de la semaine sur des factures hors objectif (paiement en avance).
   function rentresHorsObjectif(debut, cl, cleSemaine) {
@@ -290,8 +340,10 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
 
   // Lignes et blocs communs
   const fige = (o) => (o ? `Fixé le ${JOURS[jourSemaine(o.fige_le)]} ${dateFr(o.fige_le)}${o.partiel ? ' (en cours de période : les paiements reçus avant ce jour ne sont pas comptés)' : ''}.` : 'Pas encore fixé.');
-  const lObjQuinz = (o, fond) => ligneT(COUL.quinz, 'Objectif de la quinzaine', [`= Factures en retard le ${dateFr(o && o.fige_le)} + échéances du ${dateFr(o && o.debut)} au ${dateFr(o && o.fin)}.`, `${fige(o)} ${HORS}`], o ? o.montant : null, fond ? { fond: '#f5f3ff' } : {});
-  const lObjSem = (o, fond) => ligneT(COUL.sem, 'Objectif de la semaine', [`= Factures en retard le ${dateFr(o && o.fige_le)} + échéances du ${dateFr(o && o.debut)} au ${dateFr(o && o.fin)}.`, `${fige(o)} ${HORS}`], o ? o.montant : null, fond ? { fond: '#eef2ff' } : {});
+  // (09/12/2026) Ajouts depuis le figeage (nouvelles factures ou échéances, dates avancées, montants revus).
+  const ajouts = (o) => (o && o.ajoute > 0.5 ? `Fixé à ${fmt(o.montant_initial != null ? o.montant_initial : o.montant - o.ajoute)} le ${dateFr(o.fige_le)} + ${fmt(o.ajoute)} ajoutés depuis (${o.nbAjouts} facture${o.nbAjouts > 1 ? 's' : ''} ou échéance${o.nbAjouts > 1 ? 's' : ''} entrée${o.nbAjouts > 1 ? 's' : ''} dans la période).` : '');
+  const lObjQuinz = (o, fond) => ligneT(COUL.quinz, 'Objectif de la quinzaine', [`= Factures en retard le ${dateFr(o && o.fige_le)} + échéances du ${dateFr(o && o.debut)} au ${dateFr(o && o.fin)}.`, ajouts(o), `${fige(o)} ${HORS}`], o ? o.montant : null, fond ? { fond: '#f5f3ff' } : {});
+  const lObjSem = (o, fond) => ligneT(COUL.sem, 'Objectif de la semaine', [`= Factures en retard le ${dateFr(o && o.fige_le)} + échéances du ${dateFr(o && o.debut)} au ${dateFr(o && o.fin)}.`, ajouts(o), `${fige(o)} ${HORS}`], o ? o.montant : null, fond ? { fond: '#eef2ff' } : {});
   const lAujourdhui = (jour, montant, fort) => ligneT(COUL.auj, 'Aujourd’hui', [`Reste dû des factures à échéance ce ${JOURS[jourSemaine(jour)]} ${dateFr(jour)}.`, 'Acomptes d’échéancier du jour inclus.'], montant, fort ? { fond: '#fff7ed', grand: true } : {});
   const lReste = (s, quoi, coul, debutTxt, jusqua) => ligneT(coul, `Reste de la ${quoi}`, [`= Objectif de la ${quoi} − rentré du ${debutTxt} à ${jusqua} (${fmt(s.rentre)}) − passé en litige, report projet ou douteux depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, 'Recalculé chaque matin. Ce qui n’est pas rentré les jours précédents y reste compté.'], s.reste);
   const lRetard = (cl, photo7) => { const v = somme(cl.filter((f) => f.categorie === 'retard'), 'reste'); return ligneT(COUL.retard, 'En retard', ['Reste dû des factures dont l’échéance est passée, avec ou sans promesse de paiement.', `Acomptes d’échéancier échus inclus. ${HORS}`], v, { pill: evolution(v, photo7 && photo7.en_retard, photo7 && photo7.jour) }); };
@@ -303,6 +355,14 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const l = actives(cl).map((f) => ({ ...f, montant: duLe(f, jour) })).filter((f) => f.montant > 0.5).sort((a, b) => b.montant - a.montant);
     return titreBloc(COUL.auj, 'À encaisser aujourd’hui', l.length, somme(l), `échéance ce ${JOURS[jourSemaine(jour)]} ${dateFr(jour)}`)
       + (l.length ? l.slice(0, MAX_LIGNES).map((f) => ligneFacture(f, 'échéance aujourd’hui', COUL.auj, enRetard.has(f.clientId) && enRetard.get(f.clientId) !== f.numero ? badge('#fee2e2', '#b91c1c', `client en retard (${esc(enRetard.get(f.clientId))})`) : '')).join('') + plus(l, 'à encaisser') : vide('Aucune échéance aujourd’hui.'));
+  }
+  const libHier = (ref, jour) => (ref && ajouterJours(jour, -1) !== ref ? `depuis ${JOURS[jourSemaine(ref)]}` : 'hier');
+  const lRentreHier = (rh, jour) => ligneT(COUL.vert, `Rentré ${libHier(rh.ref, jour)}`, [rh.ref ? `Paiements constatés entre le mail du ${JOURS_COURTS[jourSemaine(rh.ref)]} ${dateFr(rh.ref)} et ce matin 9 h, sur toutes les factures.` : 'Pas encore de point de comparaison.', HORS], rh.ref ? somme(rh.lignes) : null);
+  function blocRentreHier(rh, jour) {
+    if (!rh.ref) return '';
+    const l = rh.lignes;
+    return titreBloc(COUL.vert, `Rentré ${libHier(rh.ref, jour)}`, l.length, somme(l), `paiements constatés depuis le mail du ${JOURS_COURTS[jourSemaine(rh.ref)]} ${dateFr(rh.ref)} · du plus gros au plus petit`)
+      + (l.length ? l.slice(0, MAX_LIGNES).map((f) => ligneFacture(f, f.resteApres > 0.5 ? `paiement partiel · reste ${fmt(f.resteApres)}` : 'soldée', COUL.vert, f.resteApres > 0.5 ? badge('#fef9c3', '#854d0e', 'partiel') : '')).join('') + plus(l, 'rentrées') : vide('Aucun paiement constaté.'));
   }
   function blocRetard(cl, jour) {
     const l = cl.filter((f) => f.categorie === 'retard').map((f) => ({ ...f, montant: f.reste })).sort((a, b) => b.joursRetard - a.joursRetard || b.montant - a.montant);
@@ -337,19 +397,20 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     }
     if (db.prepare('SELECT 1 FROM recouvrement_objectifs WHERE cle=?').get(p.semaine.cle)) sem = rapport ? suivreObjectif(p.semaine.cle, cl, jour) : null;
     if (db.prepare('SELECT 1 FROM recouvrement_objectifs WHERE cle=?').get(p.quinzaine.cle)) quinz = rapport ? suivreObjectif(p.quinzaine.cle, cl, jour) : null;
-    return { rapport, cl, p, sem, quinz, photo7: photoIl7Jours(jour) };
+    const rentreHier = rapport ? rentresDepuisHier(jour, cl) : { ref: null, lignes: [] };
+    return { rapport, cl, p, sem, quinz, rentreHier, photo7: photoIl7Jours(jour) };
   }
 
   // ── Les trois mails ──
   function mailLundi(jour, x) {
     const { cl, p, sem, quinz, photo7 } = x;
     const auj = somme(actives(cl).map((f) => ({ montant: duLe(f, jour) })));
-    const haut = tableau('Objectifs et ce qu’il y a à recouvrer', [lObjQuinz(quinz, true), lObjSem(sem, true), lAujourdhui(jour, auj, false), lRetard(cl, photo7), lEncours(cl, photo7)]);
+    const haut = tableau('Objectifs et ce qu’il y a à recouvrer', [lObjQuinz(quinz, true), lObjSem(sem, true), lRentreHier(x.rentreHier, jour), lAujourdhui(jour, auj, false), lRetard(cl, photo7), lEncours(cl, photo7)]);
     const demain = ajouterJours(jour, 1);
     const dernier = p.lundiImpair
       ? blocEcheances(cl, demain, p.quinzaine.fin, 'Prochaines échéances — 15 jours', `du ${dateFr(demain)} au ${dateFr(p.quinzaine.fin)} · la plus proche en premier`)
       : blocEcheances(cl, demain, p.semaine.fin, 'Échéances de la semaine', `du ${dateFr(demain)} au ${dateFr(p.semaine.fin)} · la plus proche en premier`);
-    const corps = blocAujourdhui(cl, jour) + blocRetard(cl, jour) + dernier;
+    const corps = blocRentreHier(x.rentreHier, jour) + blocAujourdhui(cl, jour) + blocRetard(cl, jour) + dernier;
     const sujet = `💶 Recouvrement lundi ${dateFr(jour)} — objectif quinzaine ${quinz ? fmt(quinz.montant) : '—'} · objectif semaine ${sem ? fmt(sem.montant) : '—'}`;
     const sousTitre = `Lundi ${dateFr(jour)} · ${p.lundiImpair ? `début de quinzaine (semaine ${semaineIso(jour)})` : `2e semaine de la quinzaine (semaine ${semaineIso(jour)})`}`;
     return { sujet, html: enveloppe(sousTitre, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : statuts Trello non appliqués, objectifs non mis à jour.') };
@@ -357,19 +418,19 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
   function mailQuotidien(jour, x) {
     const { cl, p, sem, quinz, photo7 } = x;
     const auj = somme(actives(cl).map((f) => ({ montant: duLe(f, jour) })));
-    const lignes = [lObjQuinz(quinz, false), lObjSem(sem, false), lAujourdhui(jour, auj, true)];
+    const lignes = [lObjQuinz(quinz, false), lObjSem(sem, false), lRentreHier(x.rentreHier, jour), lAujourdhui(jour, auj, true)];
     if (quinz) lignes.push(lReste(quinz, 'quinzaine', COUL.quinz, `lundi ${dateFr(p.quinzaine.debut)}`, 'ce matin 9 h'));
     if (sem) lignes.push(lReste(sem, 'semaine', COUL.reste, `lundi ${dateFr(p.semaine.debut)}`, 'ce matin 9 h'));
     lignes.push(lRetard(cl, photo7), lEncours(cl, photo7));
     const haut = tableau('Objectifs et ce qu’il y a à recouvrer · chiffres du jour', lignes);
-    const corps = blocAujourdhui(cl, jour) + blocRetard(cl, jour);
+    const corps = blocRentreHier(x.rentreHier, jour) + blocAujourdhui(cl, jour) + blocRetard(cl, jour);
     const sujet = `💶 Recouvrement ${JOURS_COURTS[jourSemaine(jour)]} ${dateFr(jour)} — ${fmt(auj)} à encaisser aujourd’hui · reste semaine ${sem ? fmt(sem.reste) : '—'}`;
     return { sujet, html: enveloppe(`${JOURS[jourSemaine(jour)].replace(/^./, (c) => c.toUpperCase())} ${dateFr(jour)} · ce qu’il y a à encaisser aujourd’hui`, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : statuts Trello non appliqués.') };
   }
   function mailRecapVendredi(jour, x) {
     const { cl, p, sem, quinz } = x;
     const recap = (s, quoi, coul, titre, finTxt) => tableau(titre, s ? [
-      ligneT(coul, quoi === 'semaine' ? 'Objectif fixé lundi' : 'Objectif fixé au début de la quinzaine', [`= Factures en retard le ${dateFr(s.fige_le)} + échéances du ${dateFr(s.debut)} au ${dateFr(s.fin)}.`, `${fige(s)} ${HORS}`], s.montant),
+      ligneT(coul, quoi === 'semaine' ? 'Objectif fixé lundi' : 'Objectif fixé au début de la quinzaine', [`= Factures en retard le ${dateFr(s.fige_le)} + échéances du ${dateFr(s.debut)} au ${dateFr(s.fin)}.`, ajouts(s), `${fige(s)} ${HORS}`], s.montant),
       ligneT(COUL.vert, 'Rentré sur l’objectif', [`Paiements reçus sur les factures de l’objectif, du ${dateFr(s.fige_le)} à ce soir 18 h.`, `${pct(s.rentre, s.montant)} % de l’objectif atteint.`], s.rentre, { fond: '#f0fdf4', grand: true, barre: pct(s.rentre, s.montant) }),
       ligneT(COUL.retard, 'Reste à faire rentrer', [`= Objectif de la ${quoi} − rentré du ${dateFr(s.fige_le)} à ce soir 18 h (${fmt(s.rentre)}) − passé en litige, report projet ou douteux depuis le ${dateFr(s.fige_le)} (${fmt(s.sorti)}).`, finTxt], s.reste),
     ] : [ligneT(coul, 'Objectif', ['Pas d’objectif fixé pour cette période.'], null)]);
@@ -411,7 +472,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     return mail;
   }
 
-  return { executer, destinataires, preparerAujourdhui: () => preparer(iso(new Date())), _interne: { classerFactures, periodes, composerObjectif, figerObjectif, suivreObjectif, preparer, mailLundi, mailQuotidien, mailRecapVendredi } };
+  return { executer, destinataires, preparerAujourdhui: () => preparer(iso(new Date())), _interne: { classerFactures, periodes, composerObjectif, figerObjectif, suivreObjectif, rentresDepuisHier, photographier, preparer, mailLundi, mailQuotidien, mailRecapVendredi } };
 }
 
 module.exports = { creerMailsRecouvrementV2, periodes, semaineIso };
