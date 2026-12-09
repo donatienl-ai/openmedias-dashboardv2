@@ -98,6 +98,15 @@ même niveau que les autres, pas nested dans le planning. -->
 <div style="margin-left:auto;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
 <span id="finance-last-sync" style="font-size:11px;color:var(--text-muted)"></span>
 <button type="button" class="finance-sync-detail-toggle" id="finance-sync-detail-toggle" onclick="toggleFinanceSyncOverview()">Détail de la synchro</button>
+<select class="btn-secondary" id="finance-mail-test" onchange="financeMailTest(this)" title="Voir ou recevoir les mails recouvrement avec les chiffres de maintenant" style="cursor:pointer">
+<option value="">✉ Mail test…</option>
+<option value="quotidien">Voir le mail du jour</option>
+<option value="lundi">Voir le mail du lundi</option>
+<option value="recap">Voir le récap du vendredi</option>
+<option value="quotidien|1">M'envoyer le mail du jour</option>
+<option value="lundi|1">M'envoyer le mail du lundi</option>
+<option value="recap|1">M'envoyer le récap du vendredi</option>
+</select>
 <button class="btn-secondary" onclick="exportFinanceCsv()">⬇ Export CSV</button>
 <button class="btn-secondary" id="finance-sync-btn" onclick="syncFinance()" title="Synchronise Pennylane et Trello en même temps">↻ Synchroniser</button>
 </div>
@@ -157,6 +166,6 @@ colonne du tableau, c'est un mode de tri transversal. -->
 </div>
 </div>
 
-<script src="app.js?v=20261208encours"></script>
+<script src="app.js?v=20261209mailtest"></script>
 </body>
 </html>

@@ -261,12 +261,14 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
   }
 
   // ── Photos (comparaison à 7 jours + paiements hors objectif) ──
+  // (09/12/2026) Première photo du jour conservée (celle du mail de 9 h) : un aperçu dans la journée ne la
+  // remplace pas, sinon les paiements entre 9 h et l'aperçu disparaîtraient de « Rentré hier » le lendemain.
   function photographier(jour, cl) {
     const enRetard = cl.filter((f) => f.categorie === 'retard');
     const encours = cl.filter((f) => ['retard', 'a_venir', 'pdt'].includes(f.categorie));
-    db.prepare('INSERT OR REPLACE INTO recouvrement_photos_v2 (jour,en_retard,nb_retard,encours,nb_encours) VALUES (?,?,?,?,?)')
+    db.prepare('INSERT OR IGNORE INTO recouvrement_photos_v2 (jour,en_retard,nb_retard,encours,nb_encours) VALUES (?,?,?,?,?)')
       .run(jour, somme(enRetard, 'reste'), enRetard.length, somme(encours, 'reste'), encours.length);
-    const ins = db.prepare('INSERT OR REPLACE INTO recouvrement_photos_factures (jour,facture_id,numero,client,reste,categorie) VALUES (?,?,?,?,?,?)');
+    const ins = db.prepare('INSERT OR IGNORE INTO recouvrement_photos_factures (jour,facture_id,numero,client,reste,categorie) VALUES (?,?,?,?,?,?)');
     db.transaction(() => {
       for (const f of cl) if (f.reste > 0.5) ins.run(jour, f.id, f.numero, f.client, f.reste, f.categorie);
       db.prepare('DELETE FROM recouvrement_photos_factures WHERE jour < ?').run(ajouterJours(jour, -45));
