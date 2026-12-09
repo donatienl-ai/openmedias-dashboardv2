@@ -1728,6 +1728,20 @@ app.get('/api/finance/recouvrement/mail-v2', requireFinance, (req, res) => {
   const v2 = reports.recouvrementV2;
   if (!v2) return res.status(503).send('Mails recouvrement v2 non initialisés');
   const quel = ['lundi', 'quotidien', 'recap'].includes(req.query.type) ? req.query.type : 'quotidien';
+  // (09/12/2026) &dernier=1 : le dernier mail réellement envoyé de ce type (chiffres réels de ce jour-là) ;
+  // avec &envoyer=1, il est renvoyé tel quel. Sans « dernier » : mail fabriqué avec les chiffres de maintenant.
+  if (req.query.dernier === '1') {
+    const LIB = { lundi: 'mail du lundi', quotidien: 'mail du jour', recap: 'récap du vendredi' };
+    if (req.query.envoyer === '1') {
+      const r = v2.renvoyer ? v2.renvoyer(quel) : null;
+      if (!r) return res.status(404).send(`Aucun ${LIB[quel]} encore archivé : le premier le sera au prochain envoi automatique.`);
+      return res.json({ success: true, envoyeA: r.dest, sujet: r.sujet, jour: r.jour });
+    }
+    const m = v2.dernierEnvoye ? v2.dernierEnvoye(quel) : null;
+    if (!m) return res.status(404).send(`Aucun ${LIB[quel]} encore archivé : le premier le sera au prochain envoi automatique.`);
+    const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    return res.type('html').send(`<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(m.sujet)}</title></head><body style="margin:0;background:#e2e8f0"><div style="max-width:640px;margin:0 auto;padding:12px 8px;font:13px Arial,sans-serif;color:#334155"><strong>Mail envoyé le ${esc(m.envoye_le || m.jour)}</strong> (tel quel, chiffres de ce jour-là). Objet : ${esc(m.sujet)}</div>${m.html}</body></html>`);
+  }
   try {
     const envoyer = req.query.envoyer === '1';
     const mail = v2.executer({ quel, apercu: !envoyer, force: true });

@@ -71,6 +71,9 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     cle TEXT, facture_id TEXT, numero TEXT, client TEXT, montant_objectif REAL, reste_initial REAL,
     reste_actuel REAL, rentre REAL DEFAULT 0, sorti REAL DEFAULT 0, sorti_motif TEXT, sorti_le TEXT, paye_le TEXT, maj_le TEXT,
     PRIMARY KEY (cle, facture_id))`).run();
+  // (09/12/2026) Mails réellement envoyés par l'envoi automatique, pour les revoir tels quels (menu « Mail test »).
+  db.prepare(`CREATE TABLE IF NOT EXISTS recouvrement_mails_envoyes (
+    jour TEXT, quel TEXT, sujet TEXT, html TEXT, envoye_le TEXT, PRIMARY KEY (jour, quel))`).run();
   // (09/12/2026) Objectif évolutif : montant figé conservé + ajouts facture par facture.
   for (const sql of ['ALTER TABLE recouvrement_objectifs ADD COLUMN montant_initial REAL',
     'ALTER TABLE recouvrement_objectif_factures ADD COLUMN ajoute REAL DEFAULT 0',
@@ -456,7 +459,7 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     if (hors.length) corps += `<tr><td style="padding:8px 4px 0;font-size:12px;color:#64748b">Rentré aussi hors objectif (paiement en avance) : ${hors.slice(0, 6).map((r) => `${lien(r.numero)} ${esc(r.client)} (${fmt(r.montant)})`).join(' ; ')}${hors.length > 6 ? ` ; + ${hors.length - 6} autres` : ''}.</td></tr>`;
     if (sortis.length) corps += `<tr><td style="padding:4px 4px 8px;font-size:12px;color:#64748b">Sorti sans paiement : ${sortis.map((l) => `${lien(l.numero)} ${esc(l.client)} (${fmt(l.sorti)}, ${/^(reportée|promesse)/.test(l.sorti_motif || '') ? `${esc(l.sorti_motif)}, constaté le ${dateFr(l.sorti_le)}` : `${esc(l.sorti_motif)} depuis le ${dateFr(l.sorti_le)}`})`).join(' ; ')}.</td></tr>`;
     const sujet = `💶 Recouvrement — récap de la semaine du ${dateFr(p.semaine.debut)} : ${sem ? `${fmt(sem.rentre)} rentrés sur ${fmt(sem.montant)} (${pct(sem.rentre, sem.montant)} %)` : 'pas d’objectif'}`;
-    return { sujet, html: enveloppe(`Vendredi ${dateFr(jour)} · récap de la semaine et de la quinzaine`, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : chiffres non mis à jour.') };
+    return { sujet, html: enveloppe(`${JOURS[jourSemaine(jour)].replace(/^./, (c) => c.toUpperCase())} ${dateFr(jour)} · récap de la semaine et de la quinzaine`, haut, corps, cl, x.rapport ? '' : 'Trello n’était pas chargé : chiffres non mis à jour.') };
   }
 
   // ── Exécution ──
@@ -478,12 +481,33 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     if (!dest.length) return mail;
     if (!force && !claimReportOnce(`recouvrement_v2_${choix}_${jour}`)) { console.log(`[RECOUVREMENT v2] ${choix} ${jour} déjà envoyé — doublon ignoré`); return mail; }
     sendMailOnly(mail.sujet, mail.html, dest)
-      .then(() => console.log(`[RECOUVREMENT v2] ${choix} ${jour} envoyé à ${dest.join(', ')}`))
+      .then(() => {
+        console.log(`[RECOUVREMENT v2] ${choix} ${jour} envoyé à ${dest.join(', ')}`);
+        if (!force) { // envoi automatique seulement (pas les mails de test)
+          try {
+            db.prepare("INSERT OR REPLACE INTO recouvrement_mails_envoyes (jour,quel,sujet,html,envoye_le) VALUES (?,?,?,?,datetime('now','localtime'))").run(jour, choix, mail.sujet, mail.html);
+            db.prepare('DELETE FROM recouvrement_mails_envoyes WHERE jour < ?').run(ajouterJours(jour, -60));
+          } catch (e) { console.warn('[RECOUVREMENT v2] archive :', e.message); }
+        }
+      })
       .catch((e) => console.error('[RECOUVREMENT v2] envoi :', e.message));
     return mail;
   }
 
-  return { executer, destinataires, preparerAujourdhui: () => preparer(iso(new Date())), _interne: { classerFactures, periodes, composerObjectif, figerObjectif, suivreObjectif, rentresDepuisHier, photographier, preparer, mailLundi, mailQuotidien, mailRecapVendredi } };
+  // Dernier mail réellement envoyé d'un type (lundi | quotidien | recap), ou null.
+  function dernierEnvoye(quel) {
+    return db.prepare('SELECT * FROM recouvrement_mails_envoyes WHERE quel=? ORDER BY jour DESC LIMIT 1').get(quel) || null;
+  }
+  // Renvoie ce mail tel quel aux destinataires du test.
+  function renvoyer(quel) {
+    const m = dernierEnvoye(quel);
+    if (!m) return null;
+    const dest = destinataires();
+    sendMailOnly(`[Renvoi] ${m.sujet}`, m.html, dest).catch((e) => console.error('[RECOUVREMENT v2] renvoi :', e.message));
+    return { ...m, dest };
+  }
+
+  return { executer, destinataires, dernierEnvoye, renvoyer, preparerAujourdhui: () => preparer(iso(new Date())), _interne: { classerFactures, periodes, composerObjectif, figerObjectif, suivreObjectif, rentresDepuisHier, photographier, preparer, mailLundi, mailQuotidien, mailRecapVendredi } };
 }
 
 module.exports = { creerMailsRecouvrementV2, periodes, semaineIso };

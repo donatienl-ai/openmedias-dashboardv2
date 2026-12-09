@@ -373,12 +373,13 @@ renderFinanceKpis(computeFinanceKpisFromCache());
 function financeHeaders(json){ const h={'x-commercial-id':commercialId}; if(json)h['Content-Type']='application/json'; return h; }
 // (09/12/2026) Mail recouvrement de test : aperçu dans un nouvel onglet, ou envoi aux destinataires du test.
 async function financeMailTest(sel){
-const [type,envoyer]=String(sel.value||'').split('|'); sel.value=''; if(!type)return;
+const [type,env,dern]=String(sel.value||'').split('|'); sel.value=''; if(!type)return;
+const envoyer=env==='1', dernier=dern==='1'; // (09/12/2026) dernier = mail réellement envoyé (chiffres de ce jour-là)
 const fen=envoyer?null:window.open('','_blank');
 try{
-const r=await fetch(`${API}/finance/recouvrement/mail-v2?type=${encodeURIComponent(type)}${envoyer?'&envoyer=1':''}`,{headers:financeHeaders()});
+const r=await fetch(`${API}/finance/recouvrement/mail-v2?type=${encodeURIComponent(type)}${envoyer?'&envoyer=1':''}${dernier?'&dernier=1':''}`,{headers:financeHeaders()});
 const t=await r.text(); if(!r.ok)throw new Error(t||'Erreur');
-if(envoyer){ const d=JSON.parse(t); showToast(`Mail envoyé à ${(d.envoyeA||[]).join(', ')}`); }
+if(envoyer){ const d=JSON.parse(t); showToast(`Mail ${d.jour?`du ${String(d.jour).slice(8,10)}/${String(d.jour).slice(5,7)} `:''}envoyé à ${(d.envoyeA||[]).join(', ')}`); }
 else if(fen){ fen.location=URL.createObjectURL(new Blob([t],{type:'text/html'})); }
 }catch(e){ if(fen)fen.close(); showToast(e.message||'Erreur','error'); }
 }
