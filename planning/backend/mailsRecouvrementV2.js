@@ -396,8 +396,9 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     // (10/12/2026, point compta) Relance AVANT l'échéance (J-7, J-3) : valable jusqu'au jour de l'échéance. Échéance passée :
     // « à relancer » tous les 7 jours de retard (J+7, J+14…).
     const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5);
-      const r = String(f.derniereRelance).slice(0, 10); if (!e) return jour < ajouterJours(r, 7);
+      const r = String(f.derniereRelance).slice(0, 10); if (!e) return r < '2026-12-11' ? true : jour < ajouterJours(r, 7);
       if (r < ajouterJours(e.date, -14)) return false;
+      if (r < '2026-12-11') return true; // relance d'avant le 11/12/2026 : règle d'avant, « Relancé » jusqu'au paiement
       if (r < e.date) return jour < e.date;
       // retard : « à relancer » tous les 7 jours de retard (J+7, J+14…), une relance vaut jusqu'au palier suivant
       const ecart = Math.round((new Date(r + 'T12:00:00') - new Date(e.date + 'T12:00:00')) / 86400000);
