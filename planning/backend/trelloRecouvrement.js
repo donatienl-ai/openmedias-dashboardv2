@@ -591,7 +591,7 @@ function construireRapportComplet(db) {
       const avant = new Set(a.data.old.idLabels || []);
       pose = a.data.card.idLabels.some((x) => idSoldee.has(x) && !avant.has(x));
     }
-    if (a.type === 'commentCard' && /\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(a.data.text || '')) pose = true;
+    if (a.type === 'commentCard' && /\bsold[ée]e?s?\s+(le|au|ce\s+jour)\b/i.test(a.data.text || '')) pose = true;
     if (pose && (!soldeeLe.has(id) || a.date > soldeeLe.get(id))) soldeeLe.set(id, a.date);
   }
 
@@ -1091,7 +1091,7 @@ function construireRapportComplet(db) {
       const pose = soldeeLe.get(carte.id);
       const soldeeValable = citeLaFacture || !pose || pose.slice(0, 10) >= String(f.date_emission || '');
       const comSoldee = (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
-        && /\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(c.texte || '') && !/\b(pas|non|plus|jamais)\s+(encore\s+)?sold/i.test(c.texte || '')
+        && /\bsold[ée]e?s?\s+(le|au|ce\s+jour)\b/i.test(c.texte || '') && !/\b(pas|non|plus|jamais)\s+(encore\s+)?sold/i.test(c.texte || '')
         && (!numerosDans(c.texte).size || numerosDans(c.texte).has(num)))
         || (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
         && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && estVirementRecu(c.texte, reste) && (!multiEch || couvreLeReste(c.texte))
