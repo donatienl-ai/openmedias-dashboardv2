@@ -447,6 +447,7 @@ function litigeTermineCarte(carteId) {
 }
 // (10/12/2026, point compta) Commentaire qui ressemble à une mise à jour mais que le dashboard ne sait pas lire
 // → « À vérifier », pour que la compta le reformule (formulations fixes du guide). Renvoie la raison, ou null.
+const DEBUT_CONTROLE_COMMENTAIRES = '2026-12-11T00:00:00.000Z'; // point compta du 10/12 : contrôle des nouveaux commentaires seulement
 const RE_RESSEMBLE_MAJ = /virement|pay[ée]|paiement|r[ée]gl[ée]|sold[ée]|encaiss|relanc|promesse|report|d[ée]cal|repouss|[ée]ch[ée]ance|acompte|litige|annul|refai|nrp|ch[èe]que|pr[ée]l[èe]vement/i;
 function commentaireNonCompris(texte, lu) {
   const t = String(texte || '').replace(/@[\w.-]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -1232,9 +1233,10 @@ function construireRapportComplet(db) {
             if (estPaiement(c.texte) && (!multiEch || couvreLeReste(c.texte))) pays.push(datePaiementDansCommentaire(c.texte, c.date) || c.date.slice(0, 10));
           } }
         if (annul) rapport.annulationsComms.push(Object.assign({ id: f.id }, annul));
-        // (10/12/2026) Commentaires des 14 derniers jours que le dashboard n'a pas su lire (facture encore due).
+        // (10/12/2026) Commentaires que le dashboard n'a pas su lire (facture encore due), sur 14 jours glissants,
+        // et seulement ceux écrits à partir du 11/12/2026 : les anciens commentaires ne sont jamais contrôlés.
         if (reste > 0.5 && !['cancelled', 'credit_note', 'draft', 'paid'].includes(f.status)) {
-          const depuis = new Date(Date.now() - 14 * 86400000).toISOString(); const vusC = new Set();
+          const glissant = new Date(Date.now() - 14 * 86400000).toISOString(); const depuis = glissant > DEBUT_CONTROLE_COMMENTAIRES ? glissant : DEBUT_CONTROLE_COMMENTAIRES; const vusC = new Set();
           for (const { carte } of entrees) { if (vusC.has(carte.id)) continue; vusC.add(carte.id);
             const seule = (nbFacturesParCarte.get(carte.id) || 0) <= 1;
             for (const c of (tousComms.get(carte.id) || [])) {
