@@ -468,10 +468,10 @@ function datesEcheanceDansCommentaire(texte) {
   const t = String(texte || '').replace(/[*_]+/g, ' ').replace(/\s+/g, ' ');
   const out = [];
   const D = String.raw`(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b`;
-  const V = String.raw`(?:report[ée]e?|d[ée]cal[ée]e?|repouss[ée]e?|fix[ée]e?|modifi[ée]e?|chang[ée]e?|pass[ée]e?)?\s*(?:au|à|a|le|pour le|:)?\s*(?:le\s+)?`;
+  const V = String.raw`(?:report[ée]e?|d[ée]cal[ée]e?|repouss[ée]e?|fix[ée]e?|modifi[ée]e?|chang[ée]e?|pass[ée]e?)?\s*(?:au|à|a|le|pour le|:|->|→|=>|>)?\s*(?:le\s+|au\s+)?`;
   const iso = (j, m, a) => { let y = Number(a); if (y < 100) y += 2000; const mm = Number(m), jj = Number(j); if (mm < 1 || mm > 12 || jj < 1 || jj > 31) return null; return `${y}-${String(mm).padStart(2, '0')}-${String(jj).padStart(2, '0')}`; };
   const motifs = [
-    [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])(?:[ée]ch[ée]ance|acompte)\s*(?:n°\s*)?(\d)\s*(?:\/\s*\d)?\s+` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
+    [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])(?:[ée]ch[ée]ances?|acomptes?)\s*(?:n\s*°|n°|no\.?|num[ée]ro)?\s*(\d)\s*(?:\/\s*\d)?\s+` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
     [new RegExp(String.raw`(?<![\dA-Za-zÀ-ÿ])(\d)\s*(?:er|re|e|ème|eme)\s+(?:[ée]ch[ée]ance|acompte)\s+` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
     [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])solde\s+` + V + D, 'gi'), (m) => ({ rang: 'solde', date: iso(m[1], m[2], m[3]) })],
     [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])nouvelle\s+(?:date\s+d['’]\s*)?[ée]ch[ée]ance\s*` + V + D, 'gi'), (m) => ({ rang: 'premiere', date: iso(m[1], m[2], m[3]) })],
