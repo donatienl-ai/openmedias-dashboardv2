@@ -281,12 +281,27 @@ renderFinanceInvoices();
 // 3. échéances à venir, de la plus proche à la plus lointaine ; 4. sans échéance ouverte.
 // La date retenue est celle de la 1re échéance non réglée (acompte, échéance ajoutée,
 // prélèvement GCL), comme pour le retard et la quinzaine.
+// (10/12/2026, Marion) Projection « Calculer au [date] » pour la direction : les étapes sont recalculées comme si on
+// était ce jour-là (relances et promesses arrivées au bout de leur durée, retards, quinzaine), avec les données
+// d'aujourd'hui. Rien n'est enregistré. null = aujourd'hui.
+let financeDateCalcul=null;
+function financeMaintenant(){ return financeDateCalcul?new Date(financeDateCalcul+'T10:00:00'):new Date(); }
+function setFinanceDateCalcul(v){
+  const auj=financeIsoJour(new Date());
+  financeDateCalcul=v&&v!==auj?v:null; financeQuinzaineCache=null;
+  const inp=document.getElementById('finance-date-calcul'); if(inp&&!financeDateCalcul)inp.value='';
+  const r=document.getElementById('finance-date-calcul-reset'); if(r)r.style.display=financeDateCalcul?'':'none';
+  const b=document.getElementById('finance-projection-bandeau');
+  if(b){ b.style.display=financeDateCalcul?'':'none'; if(financeDateCalcul)b.textContent=`Projection au ${formatDateFR(financeDateCalcul)} : étapes calculées comme si on était ce jour-là, en supposant qu’aucun paiement ni relance n’arrive d’ici là (quinzaine du ${formatDateFR(financeQuinzaine().debut).slice(0,5)} au ${formatDateFR(financeQuinzaine().fin).slice(0,5)}). Rien n’est enregistré.`; }
+  financeAppliquerRestesReels();financeAppliquerGcl();financeAppliquerPaiementsEcheances();financeAppliquerRetardAcomptes();financeAppliquerStatutRelance();financeAppliquerStatutAVenir();
+  renderFinanceTabs(); renderFinanceInvoices(); renderFinanceKpis(computeFinanceKpisFromCache());
+}
 function financeDateEcheanceRef(inv){
   const e=financeEcheancesToutes(inv).find((x)=>!x.regle&&x.date); if(e)return e.date;
   return inv.deadline?String(inv.deadline).slice(0,10):null;
 }
 function financeTriParEcheance(list){
-  const auj=financeIsoJour(new Date());
+  const auj=financeIsoJour(financeMaintenant());
   const cle=(inv)=>{ const j=inv.daysLate; const d=financeDateEcheanceRef(inv);
     if(j!=null&&j>0)return [1,j,''];
     if(d===auj||j===0)return [0,0,''];
@@ -326,7 +341,7 @@ if(!from&&!to)return true;
 if(!inv.deadline)return false; // pas d'échéance (ex. brouillon) : hors période dès qu'une borne est posée
 if(to&&inv.deadline>to)return false;
 if(from&&inv.deadline<from){
-  const auj=new Date(); const today=`${auj.getFullYear()}-${String(auj.getMonth()+1).padStart(2,'0')}-${String(auj.getDate()).padStart(2,'0')}`;
+  const auj=financeMaintenant(); const today=`${auj.getFullYear()}-${String(auj.getMonth()+1).padStart(2,'0')}-${String(auj.getDate()).padStart(2,'0')}`;
   return inv.deadline<today&&financeToujoursDue(inv); // retard antérieur à la période, toujours dû
 }
 return true;
@@ -928,7 +943,7 @@ const rpC=((k.retardParStatut||{}).report_projet||{}).count||0, rpM=((k.retardPa
 wrap.innerHTML=`
 <div class="kpi-card"><div class="kpi-eyebrow" title="${financeEscHtml(FINANCE_LEGENDE_ENCOURS)}"><span class="dot" style="background:var(--accent)"></span>Encours total ⓘ</div><div class="kpi-val" title="${fmtCA(k.totalEncours)}">${fmtCACompact(k.totalEncours)}</div><div class="kpi-lbl">${k.nbFacturesTotal} factures</div>${(()=>{ /* (09/12/2026, Marion) petites lignes : ce qui est sorti de l'encours. Seulement sur « À recouvrer » et « Tout » : sur un onglet filtré, on se concentre sur l'élément choisi. */ const vueEnsemble=vueGlobale||(financeActiveFilters.has('tout')&&financeSituation==='toutes'&&!financeGrpGcl&&!financeGrpAlexis&&!(document.getElementById('finance-search')?.value||'').trim()); if(!vueEnsemble)return ''; const h=[k.nbReport>0?`hors reports projet ${fmtCACompact(k.montantReport)}`:'',k.nbLitige>0?`hors litiges ${fmtCACompact(k.montantLitige)}`:'',k.nbDouteux>0?`hors douteux ${fmtCACompact(k.montantDouteux)}`:''].filter(Boolean); return h.length?`<div class="kpi-lbl" style="color:var(--text-muted)" title="Situation Report projet, Litige ou Douteux pour voir ces factures">${h.join(' · ')}</div>`:''; })()}</div>
 ${financeObjectifCarteHtml()}
-<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas encore relancées pour leur échéance. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>À relancer aujourd’hui ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl" style="color:var(--text-muted)">Factures en retard ou à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}, pas encore relancées</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">+ ${k.nbRelancees} déjà relancée${k.nbRelancees>1?'s':''}, en attente de paiement · ${fmtCACompact(k.montantRelancees)} (non comptées ci-dessus)</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
+<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherARelancer()" title="Factures en retard + factures dont une échéance tombe dans la quinzaine de travail (${financeQuinzaineTexte()}), pas encore relancées pour leur échéance. Hors soldées, litige, douteux, report projet, pas de date de tournage. Cliquer pour afficher la liste."><div class="kpi-eyebrow"><span class="dot" style="background:#dc2626"></span>${financeDateCalcul?`À relancer le ${formatDateFR(financeDateCalcul).slice(0,5)}`:'À relancer aujourd’hui'} ⓘ</div><div class="kpi-val" style="color:${(k.montantARelancer||0)>0?'#dc2626':'var(--text-muted)'}" title="${fmtCA(k.montantARelancer)}">${fmtCACompact(k.montantARelancer)}</div><div class="kpi-lbl" style="color:var(--text-muted)">Factures en retard ou à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}, pas encore relancées</div><div class="kpi-lbl"><strong>${k.nbARelancer} à relancer</strong> · ${k.nbARelancerRetard} en retard · ${k.nbARelancerQuinzaine} à échéance d'ici le ${formatDateFR(financeQuinzaine().fin).slice(0,5)}</div>${k.nbRelancees?`<div class="kpi-lbl" style="color:var(--text-muted)">+ ${k.nbRelancees} déjà relancée${k.nbRelancees>1?'s':''}, en attente de paiement · ${fmtCACompact(k.montantRelancees)} (non comptées ci-dessus)</div>`:''}${rpC?`<div class="kpi-lbl" style="color:var(--text-muted)">${rpC} en report projet · ${fmtCACompact(rpM)}`:'<div>'}</div></div>
 <div class="kpi-card" title="Montant en retard ÷ encours, sur les factures qu'on relance (hors reports projet) : ${k.nbFacturesEnRetard} factures en retard. Hors soldées, annulées, douteux, litiges, reports projet et pas de date de tournage."><div class="kpi-eyebrow"><span class="dot" style="background:var(--gold)"></span>Taux de retard ⓘ</div><div class="kpi-val" style="color:var(--gold)">${vueGlobale?k.tauxDeRetard+'%':'—'}</div><div class="kpi-lbl">${vueGlobale?'':'Onglet À recouvrer uniquement · '}${k.nbFacturesEnRetard} factures en retard</div></div>
 <div class="kpi-card"><div class="kpi-eyebrow"><span class="dot" style="background:#14b8a6"></span>DSO</div><div class="kpi-val" style="color:#14b8a6">${(k.dso!=null&&financeVueGlobale())?k.dso+'j':'—'}</div><div class="kpi-lbl">${financeVueGlobale()?'':'Calculé sur l\'onglet Toutes uniquement · '}Délai moyen de paiement (${(financePeriodFrom||financePeriodTo)?`période sélectionnée, ${k.periodJours}j`:`${k.periodJours}j glissants`})</div></div>
 <div class="kpi-card" style="grid-column:1/-1">
@@ -957,7 +972,7 @@ function financeLastRelanceBadge(inv){
 const resolved=inv.internalStatus==='solde'||FINANCE_STATUSES_SOLDEES.includes(inv.status);
 if(resolved)return '';
 if(!inv.lastRelanceAt)return '<div class="finance-relance-badge never">Jamais relancée</div>';
-const days=Math.floor((Date.now()-new Date(inv.lastRelanceAt).getTime())/86400000);
+const days=Math.floor((financeMaintenant().getTime()-new Date(inv.lastRelanceAt).getTime())/86400000);
 if(days<=0)return '<div class="finance-relance-badge recent">Relancée aujourd\'hui</div>';
 return `<div class="finance-relance-badge${days>14?' stale':''}">Relancée il y a ${days}j</div>`;
 }
@@ -988,7 +1003,7 @@ const refDue=inv.retardEcheanceDue||inv.deadline;
 const deadline=refDue?new Date(`${refDue}T00:00:00`):null;
 let pct=0;
 if(emission&&deadline&&deadline>emission){
-pct=Math.max(0,Math.min(100,((Date.now()-emission)/(deadline-emission))*100));
+pct=Math.max(0,Math.min(100,((financeMaintenant().getTime()-emission)/(deadline-emission))*100));
 }
 return `<div class="finance-retard-wrap"><div class="finance-retard-bar"><div class="finance-retard-fill" style="width:${pct}%;background:var(--accent)"></div></div><div class="finance-retard-label">${echPrefix}${-daysLate}j avant échéance</div></div>`;
 }
@@ -1430,9 +1445,9 @@ function financeDerniereRelance(inv){
 }
 // Relance « récente » (règles du point compta du 10/12/2026, détail dans la fonction).
 function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)return false; const t=new Date(d.date).getTime(); if(isNaN(t))return false;
-  const auj=financeIsoJour(new Date()), jourRel=financeIsoJour(new Date(t));
+  const auj=financeIsoJour(financeMaintenant()), jourRel=financeIsoJour(new Date(t));
   if(jourRel<FINANCE_DEBUT_REGLES){ // règles d'avant le 11/12/2026
-    if(d.promesse){ if(d.dp)return Date.now()<new Date(String(d.dp).slice(0,10)+'T23:59:59').getTime()+86400000; return Date.now()-t<FINANCE_DELAI_RELANCE_JOURS*86400000; }
+    if(d.promesse){ if(d.dp)return financeMaintenant().getTime()<new Date(String(d.dp).slice(0,10)+'T23:59:59').getTime()+86400000; return financeMaintenant().getTime()-t<FINANCE_DELAI_RELANCE_JOURS*86400000; }
     const r0=financeDateEcheanceRef(inv); return !r0||jourRel>=financeJourPlus(r0,-14); }
   // Promesse : jusqu'à 3 jours après la date annoncée (sans date : 3 jours après la promesse).
   if(d.promesse)return auj<financeJourPlus(d.dp?String(d.dp).slice(0,10):jourRel,FINANCE_DELAI_PROMESSE_JOURS);
@@ -1486,10 +1501,11 @@ function financeFatimaHtml(inv){
 // Acompte échu et non payé : la facture est en retard (à relancer), même si l'échéance
 // finale n'est pas passée (05/11/2026, Lina). La première échéance non réglée datée fait foi.
 function financeAppliquerRetardAcomptes(){
-  const auj=new Date(); auj.setHours(0,0,0,0);
+  const auj=financeMaintenant(); auj.setHours(0,0,0,0);
   for(const inv of financeInvoicesCache){
     if(inv._daysLateOrigine===undefined)inv._daysLateOrigine=inv.daysLate;
     inv.daysLate=inv._daysLateOrigine; inv._retardAcompte=null;
+    if(financeDateCalcul&&inv.deadline){ const j=Math.floor((auj-new Date(String(inv.deadline).slice(0,10)+'T00:00:00'))/86400000); inv.daysLate=j>0?j:0; } // projection : retard recalculé au jour choisi
     if(!(Number(inv.remainingAmountTtc)>0.5))continue;
     // (07/12/2026, F1111) Paiement partiel d'après Trello : le retard part de la 1re échéance prévue que les
     // paiements reçus ne couvrent pas entièrement (date dépassée = argent manquant = retard).
@@ -1536,7 +1552,7 @@ function financeIsoJour(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).
 function financeSemaineIso(d){ const t=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())); const j=t.getUTCDay()||7; t.setUTCDate(t.getUTCDate()+4-j); const an=new Date(Date.UTC(t.getUTCFullYear(),0,1)); return Math.ceil(((t-an)/86400000+1)/7); }
 let financeQuinzaineCache=null;
 function financeQuinzaine(ref){
-  const d=ref?new Date(ref):new Date(); d.setHours(0,0,0,0);
+  const d=ref?new Date(ref):financeMaintenant(); d.setHours(0,0,0,0);
   const cle=financeIsoJour(d);
   if(!ref&&financeQuinzaineCache&&financeQuinzaineCache.cle===cle)return financeQuinzaineCache.q;
   const lundi=new Date(d); lundi.setDate(d.getDate()-((d.getDay()+6)%7));
@@ -1591,11 +1607,11 @@ const financeAvantRegles=(d)=>!!d&&String(d).slice(0,10)<FINANCE_DEBUT_REGLES;
 function financePromesseAncienne(inv){ const p=financePromesseCourante(inv); return !!p&&financeAvantRegles(p.date); }
 function financeJourPlus(d,n){ const x=new Date(String(d).slice(0,10)+'T12:00:00'); x.setDate(x.getDate()+n); return financeIsoJour(x); }
 function financePromesseActive(inv){ const p=financePromesseCourante(inv); if(!p)return null; if(p.avis)return p;
-  if(financeAvantRegles(p.date))return !p.dp||String(p.dp).slice(0,10)>=financeIsoJour(new Date())?p:null; // règle d'avant le 11/12
-  if(!p.dp)return p.date&&financeJourPlus(p.date,FINANCE_DELAI_PROMESSE_JOURS)>financeIsoJour(new Date())?p:null;
-  return financeJourPlus(p.dp,FINANCE_DELAI_PROMESSE_JOURS)>financeIsoJour(new Date())?p:null; }
+  if(financeAvantRegles(p.date))return !p.dp||String(p.dp).slice(0,10)>=financeIsoJour(financeMaintenant())?p:null; // règle d'avant le 11/12
+  if(!p.dp)return p.date&&financeJourPlus(p.date,FINANCE_DELAI_PROMESSE_JOURS)>financeIsoJour(financeMaintenant())?p:null;
+  return financeJourPlus(p.dp,FINANCE_DELAI_PROMESSE_JOURS)>financeIsoJour(financeMaintenant())?p:null; }
 function financeEnPromesse(inv){ return !!financePromesseActive(inv)||(financeResteOuvert(inv)&&inv.internalStatus==='promesse_paiement'&&!FINANCE_HORS_PROMESSE.includes(inv.internalStatus)); }
-function financePromesseNonTenue(inv){ const p=financePromesseCourante(inv); if(!p||p.avis||!p.dp)return false; if(financeAvantRegles(p.date))return String(p.dp).slice(0,10)<financeIsoJour(new Date()); return financeJourPlus(p.dp,FINANCE_DELAI_PROMESSE_JOURS)<=financeIsoJour(new Date()); }
+function financePromesseNonTenue(inv){ const p=financePromesseCourante(inv); if(!p||p.avis||!p.dp)return false; if(financeAvantRegles(p.date))return String(p.dp).slice(0,10)<financeIsoJour(financeMaintenant()); return financeJourPlus(p.dp,FINANCE_DELAI_PROMESSE_JOURS)<=financeIsoJour(financeMaintenant()); }
 function financePromesseHtml(inv){
   const p=financePromesseCourante(inv); if(!p)return ''; if(!financePromesseActive(inv)&&!financePromesseNonTenue(inv))return ''; // promesse sans date expirée : plus affichée
   const le=formatDateFR(String(p.date).slice(0,10)); const qui=p.a?' · '+financeEscHtml(p.a):''; const titre=financeEscHtml(p.texte||'');
@@ -1631,7 +1647,7 @@ function financeDansQuinzaine(inv){
 // sur la fiche. Une date saisie à la main APRÈS le commentaire GCL reste prioritaire.
 // Affichage seulement : rien n'est écrit en base, ni dans Trello, ni dans Pennylane.
 function financeAppliquerGcl(){
-  const auj=financeIsoJour(new Date());
+  const auj=financeIsoJour(financeMaintenant());
   for(const inv of financeInvoicesCache){
     if(inv._deadlineOrigine!==undefined)inv.deadline=inv._deadlineOrigine;
     for(const it of (inv.installments||[]))if(it._dueOrigine!==undefined)it.dueDate=it._dueOrigine;
@@ -1881,7 +1897,7 @@ function financePaiementPartielFicheHtml(inv){
   const coul=pp.late?'#dc2626':'#b45309';
   const {flux,sit}=financeSituerPartiel(inv,pp);
   let cumul=0; const hist=flux.map((p)=>{ cumul=Math.round((cumul+Number(p.montant))*100)/100; return {...p,cumul,reste:Math.round((pp.ttc-cumul)*100)/100}; });
-  const auj=financeIsoJour(new Date());
+  const auj=financeIsoJour(financeMaintenant());
   const ligneEch=(x,i)=>{ const etat=x.du<=0.01?['Couverte','#16a34a']:(x.paye>0?['Partielle','#d97706']:(x.a.date&&x.a.date<auj?['Non payée','#dc2626']:['À venir','#64748b']));
     return `<div style="display:flex;gap:8px;align-items:center;font-size:12px;padding:3px 0"><i style="width:9px;height:9px;border-radius:50%;background:${etat[1]};display:inline-block;flex-shrink:0"></i><span style="min-width:92px">Échéance ${i+1}</span><span style="min-width:80px;color:var(--text-dim)">${x.a.date?formatDateFR(x.a.date):'—'}</span><span style="min-width:90px">${fmtCA(x.a.montant)}</span><span style="color:${etat[1]};font-weight:600">${etat[0]}${x.du<=0.01&&x.couvertLe?' le '+formatDateFR(x.couvertLe):''}${x.du>0.01&&x.paye>0?' · reste '+fmtCA(x.du):''}</span></div>`; };
   const d=financeDerniereRelance(inv);
@@ -1906,7 +1922,7 @@ function financeEcheancesResumeHtml(inv){
   const ac=financeAcomptesAuto(inv);
   if(ac.length){ pts=ac.map((a)=>{ const e=FINANCE_ACOMPTE_ETAT[a.etat]||FINANCE_ACOMPTE_ETAT.inconnu; return {col:e[1],ok:a.etat==='soldee',date:a.date,tit:`${e[0]}${a.trello?' (d’après Trello)':''} — ${a.date?formatDateFR(a.date):'date ?'} · ${a.montant!=null?fmtCA(a.montant):'montant ?'}`}; }); }
   else{
-    const late=inv.status==='late'||(inv.deadline&&inv.deadline<new Date().toISOString().slice(0,10)&&reste>1);
+    const late=inv.status==='late'||(inv.deadline&&inv.deadline<financeIsoJour(financeMaintenant())&&reste>1);
     pts=[{col:inv.deadlineStatusColor||(reste<=1?'#16a34a':(late?'#dc2626':'#64748b')),ok:reste<=1||/r[ée]gl|sold/i.test(inv.deadlineStatusLabel||''),date:inv.deadline,tit:`${inv.deadlineStatusLabel||(reste<=1?'Réglé':(late?'En retard':'À venir'))} — ${inv.deadline?formatDateFR(inv.deadline):'date ?'}`}];
     for(const it of (inv.installments||[])) pts.push({col:it.statusColor||'#64748b',ok:/r[ée]gl|sold/i.test(it.statusLabel||''),date:it.dueDate,tit:`${it.statusLabel||'—'} — ${it.dueDate?formatDateFR(it.dueDate):'date ?'} · ${fmtCA(it.amount||0)}`});
   }
@@ -2367,7 +2383,7 @@ const data=inv&&inv.echeancesPennylane;
 if(!data||(!(data.acomptes||[]).length&&!(data.alertes||[]).length))return '';
 const esc=(s)=>String(s==null?'':s).replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ETAT={soldee:['Soldé','#16a34a'],partielle:['Partiellement réglé','#d97706'],en_retard:['En retard','#dc2626'],a_venir:['À venir','#64748b'],inconnu:['État inconnu','#64748b']};
-const ajdFiche=financeIsoJour(new Date());
+const ajdFiche=financeIsoJour(financeMaintenant());
 // (10/12/2026, Marion, F7402) La 1re échéance non réglée suit l'étape de la facture : dans la quinzaine (ou en retard)
 // elle est « À relancer », puis « Relancé le JJ/MM » une fois relancée (relance notée au plus tôt 14 jours avant sa date).
 // Les échéances suivantes restent « À venir ».

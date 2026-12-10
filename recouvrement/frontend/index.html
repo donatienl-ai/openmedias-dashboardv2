@@ -135,7 +135,11 @@ ci-dessous. Cf. financeMatchesPeriod() / computeFinanceKpisFromCache(). -->
 <label class="finance-period-field">Du <input type="date" id="finance-period-from" onchange="setFinancePeriodFrom(this.value)"></label>
 <label class="finance-period-field">Au <input type="date" id="finance-period-to" onchange="setFinancePeriodTo(this.value)"></label>
 <button type="button" class="finance-period-reset" id="finance-period-reset" onclick="resetFinancePeriod()" style="display:none">Réinitialiser</button>
+<span class="finance-period-tag" style="margin-left:16px" title="Projection : les étapes (À relancer, Relancé, En retard…) sont recalculées comme si on était ce jour-là, avec les données d’aujourd’hui (aucun paiement ni relance d’ici là). Rien n’est enregistré.">Calculer au</span>
+<label class="finance-period-field"><input type="date" id="finance-date-calcul" onchange="setFinanceDateCalcul(this.value)"></label>
+<button type="button" class="finance-period-reset" id="finance-date-calcul-reset" onclick="setFinanceDateCalcul('')" style="display:none">Aujourd’hui</button>
 </div>
+<div id="finance-projection-bandeau" style="display:none;margin:6px 0 0;padding:6px 10px;border-radius:8px;background:#FEF3C7;color:#92400E;font-size:12px"></div>
 <!-- Barre de classement façon Pennylane (Toutes/À venir/En retard/…,
 chacun avec son compteur, multi-sélectionnable) — cf.
 renderFinanceTabs(). La recherche est fusionnée dans la même ligne
@@ -167,6 +171,6 @@ colonne du tableau, c'est un mode de tri transversal. -->
 </div>
 </div>
 
-<script src="app.js?v=20261210pilule-reste"></script>
+<script src="app.js?v=20261210projection"></script>
 </body>
 </html>
