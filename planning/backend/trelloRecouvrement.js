@@ -437,6 +437,14 @@ const extrait = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 160)
 // « facture annulée », « annulation de la facture F7500 », « refaite »). Renvoie les numéros annulés (pas la nouvelle
 // facture citée après « en / par / nouvelle »), et sansNumero = la facture de la carte quand aucun numéro n'est cité.
 // Jamais : prélèvement GCL, tournage, rendez-vous, virement ou relance annulés, avoir annulé, négation.
+// (10/12/2026, point compta) Fin d'un litige écrite en commentaire (« Fin du litige », « litige réglé / terminé / levé »,
+// « accord trouvé ») : vaut tant qu'aucun commentaire plus récent ne reparle de litige.
+const RE_FIN_LITIGE = /fin d[ue]s?\s+litige|litige\s+(r[ée]gl[ée]|termin[ée]|clos|clôtur[ée]|lev[ée])|sortie\s+d[ue]\s+litige|accord\s+trouv[ée]/i;
+function litigeTermineCarte(carteId) {
+  const coms = (etat.actions || []).filter((a) => a.type === 'commentCard' && a.data && a.data.card && a.data.card.id === carteId && /litige|accord trouv/i.test(a.data.text || ''))
+    .sort((x, y) => (x.date < y.date ? 1 : -1));
+  return coms.length && RE_FIN_LITIGE.test(coms[0].data.text || '') ? coms[0].date : null;
+}
 const RE_REPRISE_PROJET = /reprise du projet|projet repris|relance du projet|projet relanc[ée]|nouvelle date de (diffusion|tournage)|date de (diffusion|tournage) (fix[ée]e|confirm[ée]e|cal[ée]e|valid[ée]e)/i;
 const RE_MOT_ANNUL = /^(?:\s|est|a\s+[ée]t[ée]|ont\s+[ée]t[ée]|bien|donc|:|-|,)*(annul[ée]e?s?|refai(?:te|t)s?|re-?faite?s?|remplac[ée]e?s?|r[ée][ée]dit[ée]e?s?|r[ée]-?[ée]mise?s?)\b/i;
 function annulationsDansCommentaire(texte) {
@@ -1111,7 +1119,9 @@ function construireRapportComplet(db) {
       if (comReport && comReprise && comReprise.date > comReport.date) { notes.push(`Trello le ${dateFR(comReprise.date)} : reprise du projet → suivi normal`); comReport = null; }
       if (statut !== 'solde' && statut !== 'report_projet' && comReport) { statut = 'report_projet'; lien = carte.shortUrl; notes.push(`Trello le ${dateFR(comReport.date)} : report confirmé en commentaire → Report projet`); }
       // (03/11/2026, Lina) carte dans la liste « Clients Forbes » → Litige (passe avant le report).
-      if (statut !== 'solde' && listeForbes.has(carte.idList)) { statut = 'litige'; lien = carte.shortUrl; notes.push('Trello : carte dans la liste « Clients Forbes - Stand By » → Litige'); }
+      if (statut !== 'solde' && listeForbes.has(carte.idList)) { const fin = litigeTermineCarte(carte.id);
+        if (fin) notes.push(`Trello le ${dateFR(fin)} : fin du litige notée en commentaire → suivi normal`);
+        else { statut = 'litige'; lien = carte.shortUrl; notes.push('Trello : carte dans la liste « Clients Forbes - Stand By » → Litige'); } }
       // (fractions et paiements : calculés par carte, voir allocationCarte ci-dessus)
     }
     if (statut !== 'solde') {
@@ -1241,7 +1251,10 @@ function construireRapportComplet(db) {
       } catch (e) { /* table absente : sans suivi */ }
       const reportCarte = statut === 'report_projet';
       if (f.internal_status === 'report_projet' && !f.internal_status_manual_at && !reportCarte && statut !== 'litige' && entrees.some(({ carte }) => !carte.closed))
-        rapport.sortiesReport.push({ id: f.id, facture: f.invoice_number, client: f.client, raison: notes.find((n) => /reprise/.test(n)) || 'carte sortie de « Reports projets »' });
+        rapport.sortiesReport.push({ id: f.id, statutActuel: 'report_projet', facture: f.invoice_number, client: f.client, raison: notes.find((n) => /reprise/.test(n)) || 'carte sortie de « Reports projets »' });
+      // (10/12/2026, point compta) Sortie automatique du litige : « Fin du litige » en commentaire, ou carte sortie de la liste Forbes.
+      if (f.internal_status === 'litige' && !f.internal_status_manual_at && statut !== 'litige' && entrees.some(({ carte }) => !carte.closed))
+        rapport.sortiesReport.push({ id: f.id, statutActuel: 'litige', facture: f.invoice_number, client: f.client, raison: notes.find((n) => /fin du litige/.test(n)) || 'carte sortie de « Clients Forbes - Stand By »' });
       // (10/12/2026) « Pas de date de tournage » supprimé : l'étiquette ne change plus le statut.
       if (finPdt) notes.push(`Trello : étiquette « Pas de date de tournage » retirée le ${dateFR(finPdt)}`);
       if (statut || resteReel != null || finPdt) rapport.decisionsTrello.push({ id: f.id, finPasDeDate: finPdt, statutCarte: reportCarte ? 'report_projet' : null, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
@@ -1303,7 +1316,7 @@ function candidatsListeTrello(db, nomListe) {
   const b = etat.board;
   if (!b || !etat.cartes) return { cartes: [], factures: [] };
   const idsListe = new Set(b.lists.filter((l) => String(l.name || '').trim().toLowerCase() === nomListe).map((l) => l.id));
-  const cartes = etat.cartes.filter((c) => !c.closed && idsListe.has(c.idList));
+  const cartes = etat.cartes.filter((c) => !c.closed && idsListe.has(c.idList) && !(nomListe === LISTE_FORBES && litigeTermineCarte(c.id))); // (10/12/2026) « Fin du litige » en commentaire
   const factures = db.prepare(`
     SELECT i.id, i.invoice_number, i.amount, i.remaining_amount, i.status, i.internal_status, c.name AS client
     FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id
@@ -1362,13 +1375,17 @@ function appliquerSortiesReport(db) {
   const r = construireRapport(db);
   const sorties = r.sortiesReport || [];
   if (sorties.length > 10) { console.warn(`[trello] sorties de report : ${sorties.length} factures candidates, au-delà du garde-fou (10) — rien n'est appliqué`); return sorties; }
-  let encoreEnListe = new Set();
-  try { encoreEnListe = new Set(candidatsListeTrello(db, LISTE_REPORTS).cartes.flatMap((c) => c.factures.map((x) => String(x.facture)))); } catch (e) { return sorties; }
-  const maj = db.prepare("UPDATE pennylane_invoices SET internal_status='' WHERE id=? AND internal_status='report_projet' AND internal_status_manual_at IS NULL");
+  const enListe = {};
+  try {
+    enListe.report_projet = new Set(candidatsListeTrello(db, LISTE_REPORTS).cartes.flatMap((c) => c.factures.map((x) => String(x.facture))));
+    enListe.litige = new Set(candidatsListeTrello(db, LISTE_FORBES).cartes.flatMap((c) => c.factures.map((x) => String(x.facture))));
+  } catch (e) { return sorties; }
+  const maj = db.prepare("UPDATE pennylane_invoices SET internal_status='' WHERE id=? AND internal_status=? AND internal_status_manual_at IS NULL");
   for (const x of sorties) {
-    if (encoreEnListe.has(String(x.facture))) continue;
-    const res = maj.run(x.id);
-    if (res.changes) console.log(`[trello] ${x.facture} ${x.client || ''} → sortie du report projet (${x.raison})`);
+    const st = x.statutActuel || 'report_projet';
+    if (enListe[st] && enListe[st].has(String(x.facture))) continue;
+    const res = maj.run(x.id, st);
+    if (res.changes) console.log(`[trello] ${x.facture} ${x.client || ''} → sortie ${st === 'litige' ? 'du litige' : 'du report projet'} (${x.raison})`);
   }
   return sorties;
 }
