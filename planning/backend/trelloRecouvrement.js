@@ -473,12 +473,20 @@ function datesEcheanceDansCommentaire(texte) {
   const iso = (j, m, a) => { let y = Number(a); if (y < 100) y += 2000; const mm = Number(m), jj = Number(j); if (mm < 1 || mm > 12 || jj < 1 || jj > 31) return null; return `${y}-${String(mm).padStart(2, '0')}-${String(jj).padStart(2, '0')}`; };
   const motifs = [
     [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])(?:[ée]ch[ée]ances?|acomptes?)\s*(?:n\s*°|n°|no\.?|num[ée]ro)?\s*(\d)\s*(?:\/\s*\d)?\s+` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
-    [new RegExp(String.raw`(?<![\dA-Za-zÀ-ÿ])(\d)\s*(?:er|re|e|ème|eme)\s+(?:[ée]ch[ée]ance|acompte)\s+` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
+    [new RegExp(String.raw`(?<![\dA-Za-zÀ-ÿ])(\d)\s*(?:er|ère|ere|re|e|ème|eme|nd|nde)\s+(?:[ée]ch[ée]ance|acompte)\s*` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
     [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])solde\s+` + V + D, 'gi'), (m) => ({ rang: 'solde', date: iso(m[1], m[2], m[3]) })],
     [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])nouvelle\s+(?:date\s+d['’]\s*)?[ée]ch[ée]ance\s*` + V + D, 'gi'), (m) => ({ rang: 'premiere', date: iso(m[1], m[2], m[3]) })],
   ];
   for (const [re, f] of motifs) for (const m of t.matchAll(re)) { const x = f(m); if (x.date && x.rang !== 0) out.push(x); }
-  return out;
+  // (10/12/2026) Plusieurs dates à la suite sans numéro : « Changements de dates d'échéances : 11/12/2026, 11/01/2027,
+  // 11/02/2027 » → échéances 1, 2, 3 dans l'ordre.
+  if (!out.length) {
+    const m = t.match(/changements?\s+(?:de\s+|des\s+)?dates?\s+d['’]\s*[ée]ch[ée]ances?\s*:?\s*((?:\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})\b[\s,;et&+\-–]*){2,})/i);
+    if (m) [...m[1].matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g)].forEach((d, i) => { const x = iso(d[1], d[2], d[3]); if (x) out.push({ rang: i + 1, date: x }); });
+  }
+  // même échéance citée deux fois : la dernière mention l'emporte
+  const parRang = new Map(); for (const x of out) parRang.set(String(x.rang), x);
+  return [...parRang.values()];
 }
 // Date d'un paiement écrite dans le commentaire (« soldée le 08/12 », « virement reçu le 08/12/2026 ») ; sinon null.
 function datePaiementDansCommentaire(texte, dateCom) {
