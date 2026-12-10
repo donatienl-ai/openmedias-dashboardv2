@@ -1402,7 +1402,11 @@ function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)
   if(d.promesse)return Date.now()<t+FINANCE_DELAI_RELANCE_JOURS*86400000;
   const ref=financeDateEcheanceRef(inv); if(!ref)return true;
   const depuis=new Date(ref+'T00:00:00'); depuis.setDate(depuis.getDate()-14);
-  return t>=depuis.getTime(); }
+  if(t<depuis.getTime())return false;
+  // (10/12/2026, Marion) Relance faite AVANT l'échéance (J-7…) : « Relancé » jusqu'au jour de l'échéance ; non réglée ce
+  // jour-là, la facture repasse « À relancer » jusqu'à une nouvelle relance. Relance le jour même ou après : jusqu'au paiement.
+  if(financeIsoJour(new Date(t))<ref&&financeIsoJour(new Date())>=ref)return false;
+  return true; }
 // Statuts « de phase » (25/11/2026) : la facture suit la quinzaine et les relances.
 const FINANCE_STATUTS_PHASE=['','a_relancer','a_venir','en_cours','promesse_paiement'];
 function financeEnRetardARelancer(inv){ return financeEstARecouvrer(inv)&&FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&(inv.daysLate||0)>0; }

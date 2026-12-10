@@ -382,7 +382,11 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const l = cl.filter((f) => f.categorie === 'retard').map((f) => ({ ...f, montant: f.reste })).sort((a, b) => b.joursRetard - a.joursRetard || b.montant - a.montant);
     // (09/12/2026) Relancée = relance notée pour l'échéance en cours (au plus tôt 14 jours avant la 1re échéance
     // non réglée) : reste « relancée » jusqu'au paiement, comme dans le dashboard.
-    const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5); return !e || String(f.derniereRelance).slice(0, 10) >= ajouterJours(e.date, -14); };
+    // (10/12/2026, Marion) Relance faite AVANT l'échéance (J-7…) : valable jusqu'au jour de l'échéance ; non réglée ce
+    // jour-là, la facture repasse « à relancer ». Relance faite le jour même ou après : valable jusqu'au paiement.
+    const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5); if (!e) return true;
+      const r = String(f.derniereRelance).slice(0, 10); if (r < ajouterJours(e.date, -14)) return false;
+      return !(r < e.date && jour >= e.date); };
     const nb = l.filter((f) => f.promesse || recent(f)).length;
     const tag = (f) => (f.promesse ? badge('#dcfce7', '#15803d', f.datePromesse ? `promesse ${dateFr(f.datePromesse)}` : 'promesse') : recent(f) ? badge('#e0e7ff', '#3730a3', `relancée ${dateFr(String(f.derniereRelance).slice(0, 10))}`) : '');
     return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} pour leur échéance ou en promesse`)
