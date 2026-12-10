@@ -7,8 +7,22 @@ try { echeancesPennylane = require('./echeancesPennylane'); } catch (e) { consol
 // sans nouvelle facture) : r._datesEcheances = Map rang → { due_date, updated_at }.
 // La date modifiée remplace celle de la mention spéciale ; l'état (en retard / à venir)
 // est recalculé avec la nouvelle date. Rien n'est écrit dans Pennylane.
-function appliquerDatesModifiees(res, dates, aujourdhui) {
-  if (!dates || !dates.size || !res || !Array.isArray(res.acomptes)) return res;
+// (10/12/2026, point compta) + dates changées en commentaire Trello (« Échéance 2 reportée au 15/01/2027 ») : clés
+// 'premiere' (prochaine échéance non réglée) et 'solde' (dernière) résolues ici ; la plus récente des deux saisies l'emporte.
+function appliquerDatesModifiees(res, dates, aujourdhui, datesTrello) {
+  if (!res || !Array.isArray(res.acomptes) || !res.acomptes.length) return res;
+  dates = new Map(dates || []);
+  if (datesTrello && datesTrello.length) {
+    const ouverts = res.acomptes.filter((a) => a.etat !== 'soldee' && a.etat !== 'annulee').sort((x, y) => Number(x.rang) - Number(y.rang));
+    const dernier = res.acomptes.reduce((m, a) => Math.max(m, Number(a.rang) || 0), 0);
+    for (const x of datesTrello) {
+      const rang = x.rang === 'premiere' ? (ouverts[0] && Number(ouverts[0].rang)) : x.rang === 'solde' ? dernier : Number(x.rang);
+      if (!rang || !res.acomptes.some((a) => Number(a.rang) === rang)) continue;
+      const deja = dates.get(rang);
+      if (!deja || String(deja.updated_at || '') < String(x.le || '')) dates.set(rang, { due_date: x.date, updated_at: x.le, trello: true });
+    }
+  }
+  if (!dates.size) return res;
   const acomptes = res.acomptes.map((a) => {
     const d = dates.get(Number(a.rang));
     if (!d || !d.due_date) return a;
@@ -22,7 +36,7 @@ function appliquerDatesModifiees(res, dates, aujourdhui) {
       else if (regle > 0) etat = 'partielle';
       else etat = 'a_venir';
     }
-    return { ...a, date: d.due_date, dateOrigine: a.date || null, dateModifieeLe: d.updated_at || null, etat };
+    return { ...a, date: d.due_date, dateOrigine: a.date || null, dateModifieeLe: d.updated_at || null, dateTrello: !!d.trello, etat };
   });
   return { ...res, acomptes };
 }
@@ -36,7 +50,7 @@ function echeancesPennylaneDe(r) {
       restant: r.remaining_amount,
       status: r.status,
       aujourdhui,
-    }), r._datesEcheances, aujourdhui);
+    }), r._datesEcheances, aujourdhui, r._datesTrello);
   } catch (e) {
     return { acomptes: [], alertes: ['Lecture des acomptes impossible : ' + e.message] };
   }
@@ -207,7 +221,8 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
       
       deadlineManual: !!r.deadline_manual,
       deadline_manual: !!r.deadline_manual,
-      deadlineManualAt: r.deadline_manual_at || null, // 25/11/2026 : priorité saisie manuelle / dates GCL Trello
+      deadlineManualAt: r.deadline_manual_at || null,
+      deadlineTrello: r._deadlineTrello || null, // (10/12/2026) date changée en commentaire Trello // 25/11/2026 : priorité saisie manuelle / dates GCL Trello
 
       apporteur: r.apporteur && r.apporteur !== 'aucun' ? r.apporteur : null, // 25/11/2026 : filtre « Alexis » (apporteur d'affaires du client)
       // 01/12/2026 : dates modifiées et échéances réglées, par rang (échéancier repris de Trello)
@@ -314,7 +329,13 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
 
     const datesParFacture = datesEcheancesModifiees();
     const regleesParFacture = echeancesReglees();
-    return deduplicatedRows.map((r) => { r._datesEcheances = datesParFacture.get(String(r.id)); r._reglees = regleesParFacture.get(String(r.id)); return shapeInvoiceRow(r, installmentsByInvoice[r.id] || []); });
+    let datesTrello = new Map(); try { datesTrello = require('./trelloRecouvrement').datesEcheancesTrello(); } catch (e) { /* Trello indisponible */ }
+    return deduplicatedRows.map((r) => { r._datesEcheances = datesParFacture.get(String(r.id)); r._reglees = regleesParFacture.get(String(r.id)); r._datesTrello = datesTrello.get(String(r.id)) || null;
+      // (10/12/2026) Facture sans échéancier : une nouvelle date en commentaire remplace l'échéance de la facture,
+      // sauf si une date a été saisie dans le dashboard après le commentaire.
+      if (r._datesTrello && r.deadline) { const ep = echeancesPennylaneDe(r); if (!ep.acomptes.length) { const x = r._datesTrello.filter((y) => y.rang === 'premiere' || y.rang === 'solde' || Number(y.rang) === 1).sort((a, b) => (a.le < b.le ? 1 : -1))[0];
+        if (x && x.date !== String(r.deadline).slice(0, 10) && !(r.deadline_manual_at && String(r.deadline_manual_at) > String(x.le))) { r._deadlineTrello = { origine: r.deadline, le: x.le }; r.deadline = x.date; } } }
+      return shapeInvoiceRow(r, installmentsByInvoice[r.id] || []); });
   }
   listeFacturesExport = listeFacturesDashboard;
 

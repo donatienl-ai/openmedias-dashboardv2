@@ -16,7 +16,7 @@ let echeancesLib = null;
 try { echeancesLib = require('./echeancesPennylane'); } catch (e) { /* facultatif */ }
 function analyserCommentaireRelance(texte) {
   const t = String(texte || '');
-  const pasRelance = /facture envoy|(mail|sms|message|msg|appel|vocal) re[çc]u|re[çc]u ce jour|virement re[çc]u/i.test(t); // un message REÇU du client n'est pas une relance
+  const pasRelance = /facture envoy|(mail|sms|message|msg|appel|vocal) re[çc]u|re[çc]u ce jour|virement re[çc]u|reprise du projet/i.test(t); // (10/12/2026) « Reprise du projet » (nouvelle formulation) ≠ relance de paiement // un message REÇU du client n'est pas une relance
   const relance = !pasRelance && /relanc|\bNRP\b|mail envoy|e-?mail (fait|envoy)|\bsms\b|whats+a?p+|messagerie|msg laiss|message laiss|appel|app?l[ée]|tent[ée] de (le |la |les )?(joindre|contacter|t[ée]l[ée]phoner)|\beu (au t[ée]l|ce jour|le client|[A-Z][a-z]+ au t[ée]l)|\bj'?ai eu\b|rappel[ée]?|vocal|mise en demeure|courrier|^\s*bonjour/i.test(t); // 05/11/2026 : appels (« appler », « eu au tél », « tenté de joindre »)
   let canal = null;
   if (/mise en demeure|courrier|recommand/i.test(t)) canal = 'courrier';
@@ -437,6 +437,40 @@ const extrait = (t) => String(t || '').replace(/\s+/g, ' ').trim().slice(0, 160)
 // « facture annulée », « annulation de la facture F7500 », « refaite »). Renvoie les numéros annulés (pas la nouvelle
 // facture citée après « en / par / nouvelle »), et sansNumero = la facture de la carte quand aucun numéro n'est cité.
 // Jamais : prélèvement GCL, tournage, rendez-vous, virement ou relance annulés, avoir annulé, négation.
+// (10/12/2026, point compta) Fin d'un litige écrite en commentaire (« Fin du litige », « litige réglé / terminé / levé »,
+// « accord trouvé ») : vaut tant qu'aucun commentaire plus récent ne reparle de litige.
+const RE_FIN_LITIGE = /fin d[ue]s?\s+litige|litige\s+(r[ée]gl[ée]|termin[ée]|clos|clôtur[ée]|lev[ée])|sortie\s+d[ue]\s+litige|accord\s+trouv[ée]/i;
+function litigeTermineCarte(carteId) {
+  const coms = (etat.actions || []).filter((a) => a.type === 'commentCard' && depuisNouvellesRegles(a.date) && a.data && a.data.card && a.data.card.id === carteId && /litige|accord trouv/i.test(a.data.text || ''))
+    .sort((x, y) => (x.date < y.date ? 1 : -1));
+  return coms.length && RE_FIN_LITIGE.test(coms[0].data.text || '') ? coms[0].date : null;
+}
+// (10/12/2026, point compta) Commentaire qui ressemble à une mise à jour mais que le dashboard ne sait pas lire
+// → « À vérifier », pour que la compta le reformule (formulations fixes du guide). Renvoie la raison, ou null.
+// (10/12/2026, Marion) Les nouvelles lectures (point compta du 10/12) ne valent que pour ce qui est écrit / fait dans
+// Trello à partir du 11/12/2026 : les anciens commentaires sont lus comme avant, rien d'avant n'est relu autrement.
+const DEBUT_NOUVELLES_REGLES = '2026-12-11';
+const depuisNouvellesRegles = (d) => !!d && String(d).slice(0, 10) >= DEBUT_NOUVELLES_REGLES;
+// Carte sortie d'une liste (ou étiquette retirée) à partir du 11/12/2026.
+function carteSortieDepuis(carteId, reListe, reEtiquette) {
+  return (etat.actions || []).some((a) => depuisNouvellesRegles(a.date) && a.data && a.data.card && a.data.card.id === carteId
+    && ((a.type === 'updateCard' && a.data.listBefore && reListe.test(String(a.data.listBefore.name || '')))
+      || (reEtiquette && a.type === 'removeLabelFromCard' && a.data.label && reEtiquette.test(String(a.data.label.name || '')))));
+}
+const DEBUT_CONTROLE_COMMENTAIRES = '2026-12-11T00:00:00.000Z'; // point compta du 10/12 : contrôle des nouveaux commentaires seulement
+const RE_RESSEMBLE_MAJ = /virement|pay[ée]|paiement|r[ée]gl[ée]|sold[ée]|encaiss|relanc|promesse|report|d[ée]cal|repouss|[ée]ch[ée]ance|acompte|litige|annul|refai|nrp|ch[èe]que|pr[ée]l[èe]vement/i;
+function commentaireNonCompris(texte, lu) {
+  const t = String(texte || '').replace(/@[\w.-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!t || t.length > 300 || /^\[Pi[èe]ce jointe/i.test(t) || /facture envoy|mail re[çc]u|re[çc]u ce jour|^\s*(bonjour|hello|cher|ch[èe]re)\b/i.test(t)) return null;
+  if (!RE_RESSEMBLE_MAJ.test(t)) return null;
+  if (lu) return null;
+  // date d'échéance changée sans l'année → la date n'est pas appliquée
+  if (/([ée]ch[ée]ance|acompte|solde)[^.\n]{0,40}(report|d[ée]cal|repouss|nouvelle|chang|modif)|(report|d[ée]cal|repouss|nouvelle)[^.\n]{0,25}([ée]ch[ée]ance|acompte)/i.test(t)
+    && /\b\d{1,2}\/\d{1,2}\b(?!\/\d)/.test(t)) return 'date d’échéance sans l’année : écrire JJ/MM/AAAA';
+  if (/\b(le|au)\s+\d{1,2}\b(?!\/)|fin (de )?(semaine|mois)|semaine prochaine|d[ée]but (de )?(semaine|mois)/i.test(t) && /virement|pay|r[ée]gl|[ée]ch[ée]ance|report|d[ée]cal/i.test(t)) return 'date incomplète : écrire JJ/MM/AAAA';
+  return 'formulation non reconnue : utiliser une phrase du guide';
+}
+const RE_REPRISE_PROJET = /reprise du projet|projet repris|relance du projet|projet relanc[ée]|nouvelle date de (diffusion|tournage)|date de (diffusion|tournage) (fix[ée]e|confirm[ée]e|cal[ée]e|valid[ée]e)/i;
 const RE_MOT_ANNUL = /^(?:\s|est|a\s+[ée]t[ée]|ont\s+[ée]t[ée]|bien|donc|:|-|,)*(annul[ée]e?s?|refai(?:te|t)s?|re-?faite?s?|remplac[ée]e?s?|r[ée][ée]dit[ée]e?s?|r[ée]-?[ée]mise?s?)\b/i;
 function annulationsDansCommentaire(texte) {
   let t = String(texte || '').replace(/@[\w.-]+/g, ' ').replace(/[*_#]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -458,6 +492,34 @@ function annulationsDansCommentaire(texte) {
   }
   if (!nb && (/\bfact(ure)?s?\.?\s+(\S+\s+){0,3}?(annul|refai|re-?fait|remplac|r[ée][ée]dit|r[ée]-?[ée]mis)/i.test(t) || /(annul\w*|refai\w*|r[ée][ée]dit\w*)\s+(de\s+)?(la\s+|l['’]\s*)?facture/i.test(t))) out.sansNumero = true;
   return out;
+}
+// (10/12/2026, point compta) Changement de date d'échéance écrit dans un commentaire, format fixé avec la compta :
+//   « Échéance 2 reportée au 15/01/2027 » (ou « Acompte 2 », « 2e acompte », « 1er acompte »),
+//   « Solde reporté au 15/01/2027 », « Nouvelle échéance : 15/01/2027 » (= la prochaine échéance non réglée).
+// Verbes acceptés : reporté(e), décalé(e), repoussé(e), fixé(e), modifié(e), changé(e), « au », « : ». L'année est
+// obligatoire (JJ/MM/AAAA ou JJ/MM/AA). Renvoie [{ rang: n | 'premiere' | 'solde', date }].
+function datesEcheanceDansCommentaire(texte) {
+  const t = String(texte || '').replace(/[*_]+/g, ' ').replace(/\s+/g, ' ');
+  const out = [];
+  const D = String.raw`(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b`;
+  const V = String.raw`(?:report[ée]e?|d[ée]cal[ée]e?|repouss[ée]e?|fix[ée]e?|modifi[ée]e?|chang[ée]e?|pass[ée]e?)?\s*(?:au|à|a|le|pour le|:|->|→|=>|>)?\s*(?:le\s+|au\s+)?`;
+  const iso = (j, m, a) => { let y = Number(a); if (y < 100) y += 2000; const mm = Number(m), jj = Number(j); if (mm < 1 || mm > 12 || jj < 1 || jj > 31) return null; return `${y}-${String(mm).padStart(2, '0')}-${String(jj).padStart(2, '0')}`; };
+  const motifs = [
+    [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])(?:[ée]ch[ée]ances?|acomptes?)\s*(?:n\s*°|n°|no\.?|num[ée]ro)?\s*(\d)\s*(?:\/\s*\d)?\s+` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
+    [new RegExp(String.raw`(?<![\dA-Za-zÀ-ÿ])(\d)\s*(?:er|ère|ere|re|e|ème|eme|nd|nde)\s+(?:[ée]ch[ée]ance|acompte)\s*` + V + D, 'gi'), (m) => ({ rang: Number(m[1]), date: iso(m[2], m[3], m[4]) })],
+    [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])solde\s+` + V + D, 'gi'), (m) => ({ rang: 'solde', date: iso(m[1], m[2], m[3]) })],
+    [new RegExp(String.raw`(?<![A-Za-zÀ-ÿ])nouvelle\s+(?:date\s+d['’]\s*)?[ée]ch[ée]ance\s*` + V + D, 'gi'), (m) => ({ rang: 'premiere', date: iso(m[1], m[2], m[3]) })],
+  ];
+  for (const [re, f] of motifs) for (const m of t.matchAll(re)) { const x = f(m); if (x.date && x.rang !== 0) out.push(x); }
+  // (10/12/2026) Plusieurs dates à la suite sans numéro : « Changements de dates d'échéances : 11/12/2026, 11/01/2027,
+  // 11/02/2027 » → échéances 1, 2, 3 dans l'ordre.
+  if (!out.length) {
+    const m = t.match(/changements?\s+(?:de\s+|des\s+)?dates?\s+d['’]\s*[ée]ch[ée]ances?\s*:?\s*((?:\d{1,2}\/\d{1,2}\/(?:\d{4}|\d{2})\b[\s,;et&+\-–]*){2,})/i);
+    if (m) [...m[1].matchAll(/(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g)].forEach((d, i) => { const x = iso(d[1], d[2], d[3]); if (x) out.push({ rang: i + 1, date: x }); });
+  }
+  // même échéance citée deux fois : la dernière mention l'emporte
+  const parRang = new Map(); for (const x of out) parRang.set(String(x.rang), x);
+  return [...parRang.values()];
 }
 // Date d'un paiement écrite dans le commentaire (« soldée le 08/12 », « virement reçu le 08/12/2026 ») ; sinon null.
 function datePaiementDansCommentaire(texte, dateCom) {
@@ -489,7 +551,7 @@ function construireRapportComplet(db) {
 
   // Factures en base (toutes, pour savoir si un numéro existe ; périmètre ≥ 2025 pour les contrôles)
   const factures = db.prepare(`
-    SELECT i.id, i.invoice_number, i.customer_id, i.date_emission, i.amount, i.remaining_amount, i.status, i.internal_status, i.special_mention,
+    SELECT i.id, i.invoice_number, i.customer_id, i.date_emission, i.amount, i.remaining_amount, i.status, i.internal_status, i.internal_status_manual_at, i.special_mention,
            c.name AS client
     FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id
   `).all();
@@ -554,7 +616,7 @@ function construireRapportComplet(db) {
       const avant = new Set(a.data.old.idLabels || []);
       pose = a.data.card.idLabels.some((x) => idSoldee.has(x) && !avant.has(x));
     }
-    if (a.type === 'commentCard' && /\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(a.data.text || '')) pose = true;
+    if (a.type === 'commentCard' && (/\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(a.data.text || '') || (depuisNouvellesRegles(a.date) && /\bsold[ée]\s+(le|au|ce\s+jour)\b/i.test(a.data.text || '')))) pose = true;
     if (pose && (!soldeeLe.has(id) || a.date > soldeeLe.get(id))) soldeeLe.set(id, a.date);
   }
 
@@ -942,6 +1004,9 @@ function construireRapportComplet(db) {
   rapport.etiquettesFactures = []; // étiquettes Trello « recouvrement » de chaque facture, pour l'affichage et la recherche
   rapport.virementsEch = []; // 07/12/2026 : « virement reçu » sur facture en plusieurs échéances
   rapport.promesses = []; // 07/12/2026 : dernière promesse de paiement / avis de virement par facture
+  rapport.nonCompris = []; // 10/12/2026 : commentaires récents non compris (à reformuler)
+  rapport.sortiesReport = []; // 10/12/2026 : reports projet terminés d'après Trello (sortie automatique)
+  rapport.datesComms = []; // 10/12/2026 : dates d'échéance changées en commentaire (« Échéance 2 reportée au 15/01/2027 »)
   rapport.annulationsComms = []; // 09/12/2026 : facture annulée / refaite d'après un commentaire Trello
   rapport.soldesComms = []; // 09/12/2026 : dates des paiements notés en commentaire (« soldée le », « virement reçu »)
   rapport.paiementsEch = []; // 01/12/2026 : échéances réglées notées « n/m le JJ/MM/AAAA » par la compta
@@ -1052,7 +1117,7 @@ function construireRapportComplet(db) {
       const pose = soldeeLe.get(carte.id);
       const soldeeValable = citeLaFacture || !pose || pose.slice(0, 10) >= String(f.date_emission || '');
       const comSoldee = (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
-        && /\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(c.texte || '') && !/\b(pas|non|plus|jamais)\s+(encore\s+)?sold/i.test(c.texte || '')
+        && (/\bsold[ée]es?\s+(le|au|ce\s+jour)\b/i.test(c.texte || '') || (depuisNouvellesRegles(c.date) && /\bsold[ée]\s+(le|au|ce\s+jour)\b/i.test(c.texte || ''))) && !/\b(pas|non|plus|jamais)\s+(encore\s+)?sold/i.test(c.texte || '')
         && (!numerosDans(c.texte).size || numerosDans(c.texte).has(num)))
         || (tousComms.get(carte.id) || []).find((c) => c.date && c.date.slice(0, 10) >= String(f.date_emission || '')
         && !/^\[Pi[èe]ce jointe/.test(c.texte || '') && estVirementRecu(c.texte, reste) && (!multiEch || couvreLeReste(c.texte))
@@ -1072,10 +1137,18 @@ function construireRapportComplet(db) {
       // Prime sur « report projet » ; retirée → la facture reprend son état réel (report projet, échéances…).
       if (statut !== 'solde' && bas.some((x) => /pas de date (de )?tournage/.test(x))) { pdt = true; lien = carte.shortUrl; }
       // (03/11/2026, Lina) report confirmé par nous en commentaire, même sans étiquette (F7170).
-      const comReport = (tousComms.get(carte.id) || []).find((c) => /je vous confirme le report|report (du projet|de la diffusion)[^.\n]{0,40}(confirm|valid|act[ée])|(projet|diffusion) report[ée]e? (au|à|en|sur)\b/i.test(c.texte || ''));
+      let comReport = (tousComms.get(carte.id) || []).find((c) => /je vous confirme le report|report (du projet|de la diffusion)[^.\n]{0,40}(confirm|valid|act[ée])|(projet|diffusion) report[ée]e? (au|à|en|sur)\b/i.test(c.texte || '')
+        || (depuisNouvellesRegles(c.date) && /^\s*(projet|diffusion) report[ée]e?(?![a-zà-ÿ])|^\s*report (du |de la )?(projet|diffusion)\b/i.test(c.texte || ''))); // formulations courtes : à partir du 11/12
+      // (10/12/2026, point compta) Projet statué après un report : un commentaire de reprise plus récent
+      // (« Reprise du projet : nouvelle date de diffusion le JJ/MM/AAAA », nouvelle date de tournage / diffusion,
+      // changement de date d'échéance) annule le report → la facture reprend le suivi normal.
+      const comReprise = (tousComms.get(carte.id) || []).find((c) => depuisNouvellesRegles(c.date) && (RE_REPRISE_PROJET.test(c.texte || '') || datesEcheanceDansCommentaire(c.texte).length));
+      if (comReport && comReprise && comReprise.date > comReport.date) { notes.push(`Trello le ${dateFR(comReprise.date)} : reprise du projet → suivi normal`); comReport = null; }
       if (statut !== 'solde' && statut !== 'report_projet' && comReport) { statut = 'report_projet'; lien = carte.shortUrl; notes.push(`Trello le ${dateFR(comReport.date)} : report confirmé en commentaire → Report projet`); }
       // (03/11/2026, Lina) carte dans la liste « Clients Forbes » → Litige (passe avant le report).
-      if (statut !== 'solde' && listeForbes.has(carte.idList)) { statut = 'litige'; lien = carte.shortUrl; notes.push('Trello : carte dans la liste « Clients Forbes - Stand By » → Litige'); }
+      if (statut !== 'solde' && listeForbes.has(carte.idList)) { const fin = litigeTermineCarte(carte.id);
+        if (fin) notes.push(`Trello le ${dateFR(fin)} : fin du litige notée en commentaire → suivi normal`);
+        else { statut = 'litige'; lien = carte.shortUrl; notes.push('Trello : carte dans la liste « Clients Forbes - Stand By » → Litige'); } }
       // (fractions et paiements : calculés par carte, voir allocationCarte ci-dessus)
     }
     if (statut !== 'solde') {
@@ -1159,18 +1232,38 @@ function construireRapportComplet(db) {
       // (09/12/2026, Marion) « il faut aussi se fier aux commentaires » : facture annulée ou refaite, et date des
       // paiements notés (« soldée le 08/12 », « virement reçu »). Commentaire qui cite cette facture, ou sans numéro
       // sur une carte qui ne porte que cette facture.
-      { const vus3 = new Set(); let annul = null; const pays = [];
+      { const vus3 = new Set(); let annul = null; const pays = []; const dates = [];
         for (const { carte } of entrees) { if (vus3.has(carte.id)) continue; vus3.add(carte.id);
           const seule = (nbFacturesParCarte.get(carte.id) || 0) <= 1;
           for (const c of (tousComms.get(carte.id) || [])) {
             if (!c.date || /^\[Pi[èe]ce jointe/.test(c.texte || '') || c.date.slice(0, 10) < String(f.date_emission || '')) continue;
             const n = numerosDans(c.texte); if (n.size ? !n.has(num) : !seule) continue;
+            if (depuisNouvellesRegles(c.date)) { const ds = datesEcheanceDansCommentaire(c.texte); for (const x of ds) dates.push({ ...x, le: c.date }); } // à partir du 11/12 seulement
             const an = annulationsDansCommentaire(c.texte);
             if (an.annulees.has(num) || (an.sansNumero && seule)) { if (!annul || c.date > annul.date) annul = { date: c.date.slice(0, 10), texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')), a: c.auteur || '' }; continue; }
             if (estPaiement(c.texte) && (!multiEch || couvreLeReste(c.texte))) pays.push(datePaiementDansCommentaire(c.texte, c.date) || c.date.slice(0, 10));
           } }
         if (annul) rapport.annulationsComms.push(Object.assign({ id: f.id }, annul));
-        if (pays.length) rapport.soldesComms.push({ id: f.id, d: [...new Set(pays)].sort() }); }
+        // (10/12/2026) Commentaires que le dashboard n'a pas su lire (facture encore due), sur 14 jours glissants,
+        // et seulement ceux écrits à partir du 11/12/2026 : les anciens commentaires ne sont jamais contrôlés.
+        if (reste > 0.5 && !['cancelled', 'credit_note', 'draft', 'paid'].includes(f.status)) {
+          const glissant = new Date(Date.now() - 14 * 86400000).toISOString(); const depuis = glissant > DEBUT_CONTROLE_COMMENTAIRES ? glissant : DEBUT_CONTROLE_COMMENTAIRES; const vusC = new Set();
+          for (const { carte } of entrees) { if (vusC.has(carte.id)) continue; vusC.add(carte.id);
+            const seule = (nbFacturesParCarte.get(carte.id) || 0) <= 1;
+            for (const c of (tousComms.get(carte.id) || [])) {
+              if (!c.date || c.date < depuis) continue;
+              const n = numerosDans(c.texte); if (n.size ? !n.has(num) : !seule) continue;
+              const rel = analyserCommentaireRelance(c.texte);
+              const lu = rel.relance || rel.promesse || estPaiement(c.texte) || estVirementRecu(c.texte, reste)
+                || /\bsold[ée]e?s?\s+(le|au|ce\s+jour)\b/i.test(c.texte) || paiementsEcheances([{ date: c.date, texte: c.texte }]).length
+                || datesEcheanceDansCommentaire(c.texte).length || annulationsDansCommentaire(c.texte).annulees.size || annulationsDansCommentaire(c.texte).sansNumero
+                || RE_REPRISE_PROJET.test(c.texte) || RE_FIN_LITIGE.test(c.texte) || !!analyserCommentaireGcl(c.texte)
+                || /je vous confirme le report|report (du projet|de la diffusion)|(projet|diffusion) report[ée]e?|cr[ée]dit|trop (pay|per[çc]u|vers)/i.test(c.texte);
+              const raison = commentaireNonCompris(c.texte, lu);
+              if (raison) rapport.nonCompris.push({ id: f.id, facture: f.invoice_number, client: f.client, date: c.date.slice(0, 10), auteur: c.auteur || '', texte: extrait(String(c.texte).replace(/@[\w.-]+/g, '')), raison, lien: carte.shortUrl });
+            } } }
+        if (pays.length) rapport.soldesComms.push({ id: f.id, d: [...new Set(pays)].sort() });
+        if (dates.length) { const der = new Map(); for (const x of dates.sort((a, b) => (a.le < b.le ? -1 : 1))) der.set(String(x.rang), x); rapport.datesComms.push({ id: f.id, d: [...der.values()] }); } }
       // (07/12/2026) « virement reçu » sur une facture en plusieurs échéances : l'écran solde l'échéance en
       // cours. Ignoré s'il est noté à 7 jours près d'un « n/m le JJ/MM/AAAA » (même paiement noté deux fois).
       if (multiEch) { const vs = []; const vus2 = new Set();
@@ -1202,7 +1295,14 @@ function construireRapportComplet(db) {
         }
       } catch (e) { /* table absente : sans suivi */ }
       const reportCarte = statut === 'report_projet';
-      if (pdt && statut !== 'solde' && statut !== 'litige') { statut = 'pas_de_date_tournage'; notes.push('Trello : étiquette « Pas de date de tournage »'); }
+      if (f.internal_status === 'report_projet' && !f.internal_status_manual_at && !reportCarte && statut !== 'litige' && entrees.some(({ carte }) => !carte.closed)
+        && (notes.some((n) => /reprise/.test(n)) || entrees.some(({ carte }) => carteSortieDepuis(carte.id, /reports? projets?/i, /report projet/i)))) // sortie à partir du 11/12 seulement
+        rapport.sortiesReport.push({ id: f.id, statutActuel: 'report_projet', facture: f.invoice_number, client: f.client, raison: notes.find((n) => /reprise/.test(n)) || 'carte sortie de « Reports projets »' });
+      // (10/12/2026, point compta) Sortie automatique du litige : « Fin du litige » en commentaire, ou carte sortie de la liste Forbes.
+      if (f.internal_status === 'litige' && !f.internal_status_manual_at && statut !== 'litige' && entrees.some(({ carte }) => !carte.closed)
+        && (notes.some((n) => /fin du litige/.test(n)) || entrees.some(({ carte }) => carteSortieDepuis(carte.id, /forbes/i, null)))) // sortie à partir du 11/12 seulement
+        rapport.sortiesReport.push({ id: f.id, statutActuel: 'litige', facture: f.invoice_number, client: f.client, raison: notes.find((n) => /fin du litige/.test(n)) || 'carte sortie de « Clients Forbes - Stand By »' });
+      // (10/12/2026) « Pas de date de tournage » supprimé : l'étiquette ne change plus le statut.
       if (finPdt) notes.push(`Trello : étiquette « Pas de date de tournage » retirée le ${dateFR(finPdt)}`);
       if (statut || resteReel != null || finPdt) rapport.decisionsTrello.push({ id: f.id, finPasDeDate: finPdt, statutCarte: reportCarte ? 'report_projet' : null, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
   }
@@ -1263,7 +1363,7 @@ function candidatsListeTrello(db, nomListe) {
   const b = etat.board;
   if (!b || !etat.cartes) return { cartes: [], factures: [] };
   const idsListe = new Set(b.lists.filter((l) => String(l.name || '').trim().toLowerCase() === nomListe).map((l) => l.id));
-  const cartes = etat.cartes.filter((c) => !c.closed && idsListe.has(c.idList));
+  const cartes = etat.cartes.filter((c) => !c.closed && idsListe.has(c.idList) && !(nomListe === LISTE_FORBES && litigeTermineCarte(c.id))); // (10/12/2026) « Fin du litige » en commentaire
   const factures = db.prepare(`
     SELECT i.id, i.invoice_number, i.amount, i.remaining_amount, i.status, i.internal_status, c.name AS client
     FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id
@@ -1314,7 +1414,36 @@ function appliquerLitigeForbes(db) {
   return r;
 }
 
+// (10/12/2026, point compta) Sortie automatique du report projet : la carte de la facture n'est plus dans
+// « Reports projets », n'a plus l'étiquette « report projet » et aucun report en commentaire n'est en cours
+// (ou une reprise a été notée après). Seulement pour un report posé par Trello (jamais un choix fait à la main),
+// et jamais si une carte du même client reste dans « Reports projets ».
+function appliquerSortiesReport(db) {
+  const r = construireRapport(db);
+  const sorties = r.sortiesReport || [];
+  if (sorties.length > 10) { console.warn(`[trello] sorties de report : ${sorties.length} factures candidates, au-delà du garde-fou (10) — rien n'est appliqué`); return sorties; }
+  const enListe = {};
+  try {
+    enListe.report_projet = new Set(candidatsListeTrello(db, LISTE_REPORTS).cartes.flatMap((c) => c.factures.map((x) => String(x.facture))));
+    enListe.litige = new Set(candidatsListeTrello(db, LISTE_FORBES).cartes.flatMap((c) => c.factures.map((x) => String(x.facture))));
+  } catch (e) { return sorties; }
+  const maj = db.prepare("UPDATE pennylane_invoices SET internal_status='' WHERE id=? AND internal_status=? AND internal_status_manual_at IS NULL");
+  for (const x of sorties) {
+    const st = x.statutActuel || 'report_projet';
+    if (enListe[st] && enListe[st].has(String(x.facture))) continue;
+    const res = maj.run(x.id, st);
+    if (res.changes) console.log(`[trello] ${x.facture} ${x.client || ''} → sortie ${st === 'litige' ? 'du litige' : 'du report projet'} (${x.raison})`);
+  }
+  return sorties;
+}
+let dbTrello = null;
+// (10/12/2026) Dates d'échéance changées en commentaire Trello, par facture : Map id → [{ rang, date, le }].
+function datesEcheancesTrello() {
+  if (!dbTrello || !etat.board) return new Map();
+  try { const r = construireRapport(dbTrello); return new Map((r.datesComms || []).map((x) => [String(x.id), x.d])); } catch (e) { return new Map(); }
+}
 module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }) {
+  dbTrello = db;
   pjInit(db);
   setTimeout(() => { chargerLiensAvoirsPennylane(); }, 20000).unref();
   setInterval(() => { chargerLiensAvoirsPennylane(); }, 30 * 60 * 1000).unref();
@@ -1335,6 +1464,7 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
         try { appliquerDouteuxTrello(db); } catch (e) { console.warn('[trello] douteux :', e.message); }
         try { appliquerLitigeForbes(db); } catch (e) { console.warn('[trello] Forbes :', e.message); } // Forbes remis en Litige (03/11/2026, Lina)
         try { appliquerReportsProjets(db); } catch (e) { console.warn('[trello] Reports projets :', e.message); }
+        try { appliquerSortiesReport(db); } catch (e) { console.warn('[trello] sorties de report :', e.message); }
         try { appliquerDecisionsTrello(db); } catch (e) { console.warn('[trello] décisions :', e.message); }
         await lirePiecesJointes();
       } catch (e) { etat.erreur = e.message; } finally { occupe = false; }
@@ -1387,6 +1517,8 @@ module.exports = function registerTrelloRecouvrement(app, { db, requireFinance }
       // (03/11/2026) Groupe SCP retiré du dashboard : ses avoirs non plus (ex. F7213).
       const pieceScp = new Set(db.prepare("SELECT i.invoice_number AS n FROM pennylane_invoices i LEFT JOIN pennylane_customers c ON c.id = i.customer_id WHERE c.name LIKE '%SCP%'").all().map((x) => String(x.n)));
       const aVerifier = items.filter((x) => x.facture !== 'F5885' && !pieceScp.has(String(x.facture)) && !classees.has(String(x.id)));
+      // (10/12/2026, point compta) commentaires récents non compris : toujours listés, même pour une facture déjà classée
+      for (const x of r.nonCompris || []) if (!pieceScp.has(String(x.facture))) aVerifier.push({ id: x.id, facture: x.facture, raison: `Commentaire Trello du ${dateFR(x.date)}${x.auteur ? ' (' + x.auteur + ')' : ''} non compris par le dashboard — ${x.raison} : « ${x.texte} »`, lien: x.lien, type: 'non_compris' });
       res.json({ pret: true, genereLe: r.genereLe, items: aVerifier, decisions, etiquettes: r.etiquettesFactures || [], fatima: r.commentairesFatima || [], gcl: r.gcl || [], paiementsEch: r.paiementsEch || [], annulationsComms: r.annulationsComms || [], soldesComms: r.soldesComms || [], promesses: r.promesses || [], virementsEch: r.virementsEch || [], liens: r.liensTrello || [], listes: r.listesFactures || [], avoirs: r.avoirs || [], partiels: (r.partielsTrello || []).map((x) => ({ id: x.id, montant: x.montantTrello, details: x.details, paiements: x.paiements || [] })), piecesJointes: { lues: pj.lus, erreurs: pj.erreurs, actif: !!pdfParse }, scp: r.scp.map((x) => x.facture) });
     } catch (e) {
       res.status(500).json({ error: e.message });
@@ -1420,6 +1552,8 @@ module.exports.analyserCommentaireRelance = analyserCommentaireRelance;
 module.exports.estVirementRecu = estVirementRecu;
 module.exports.paiementsEcheances = paiementsEcheances;
 module.exports.annulationsDansCommentaire = annulationsDansCommentaire;
+module.exports.datesEcheanceDansCommentaire = datesEcheanceDansCommentaire;
+module.exports.datesEcheancesTrello = datesEcheancesTrello;
 module.exports.datePaiementDansCommentaire = datePaiementDansCommentaire;
 module.exports.numerosDans = numerosDans;
 module.exports._etat = etat;
