@@ -103,6 +103,11 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     try { liste = require('./financeRoutes').listeFacturesDashboard() || []; } catch (e) { console.warn('[RECOUVREMENT v2] factures :', e.message); }
     const decisions = new Map((r.decisionsTrello || []).map((d) => [String(d.id), d]));
     const scp = new Set((r.scp || []).map((x) => String(x.facture)));
+    // (10/12/2026) Comme le dashboard : carte Trello dans ANNULATIONS (ou étiquette « clôture dossier ») sans reste
+    // réel → annulée (Madity F7425 était comptée dans l'objectif) ; virements notés dans Trello → reste attendu.
+    const listes = new Map((r.listesFactures || []).map((x) => [String(x.id), String(x.l || '')]));
+    const clotures = new Set((r.etiquettesFactures || []).filter((x) => (x.e || []).some((e) => /cl[oô]ture\s+dossier/i.test(e.n || ''))).map((x) => String(x.id)));
+    const partiels = new Map((r.partielsTrello || []).map((x) => [String(x.id), Number(x.montantTrello) || 0]));
     const relances = new Map(); const promesses = new Map();
     for (const x of (r.commentairesFatima || [])) {
       const cs = x.c || [];
@@ -129,6 +134,12 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
         if (d.finPasDeDate && statut === 'pas_de_date_tournage' && (!f.statutManuelLe || String(f.statutManuelLe) < String(d.finPasDeDate))) statut = d.statutCarte === 'report_projet' ? 'report_projet' : '';
         if (d.resteReel != null) reste = Number(d.resteReel);
       }
+      // (10/12/2026, F7111 Richard Avocat) virements notés un à un dans Trello : plus précis qu'une étiquette « règlement X % ».
+      if (statut !== 'solde' && partiels.has(id)) { const ttc = Number(f.amountTtc) || 0; const pl = Number(f.remainingAmountTtc != null ? f.remainingAmountTtc : (f.remainingAmount || 0)) || 0;
+        const regle = Math.max(ttc - pl, partiels.get(id)); const rp = Math.round((ttc - regle) * 100) / 100; if (rp > 0.5 && Math.abs(rp - reste) > 0.5) reste = rp; }
+      if (/^\s*annulations?\s*$/i.test(listes.get(id) || '') || clotures.has(id)) { out.push({ ...base, categorie: 'annulee', reste: 0 }); continue; }
+      // (10/12/2026, point compta) « Pas de date de tournage » supprimé : ces factures reprennent le suivi normal.
+      if (statut === 'pas_de_date_tournage') statut = '';
       if (statut === 'solde' || !(reste > 0.5)) { out.push({ ...base, categorie: 'solde', reste: 0 }); continue; }
       if (statut === 'litige') { out.push({ ...base, categorie: 'litige', reste }); continue; }
       if (statut === 'report_projet') { out.push({ ...base, categorie: 'report', reste }); continue; }
@@ -382,11 +393,12 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const l = cl.filter((f) => f.categorie === 'retard').map((f) => ({ ...f, montant: f.reste })).sort((a, b) => b.joursRetard - a.joursRetard || b.montant - a.montant);
     // (09/12/2026) Relancée = relance notée pour l'échéance en cours (au plus tôt 14 jours avant la 1re échéance
     // non réglée) : reste « relancée » jusqu'au paiement, comme dans le dashboard.
-    // (10/12/2026, Marion) Relance faite AVANT l'échéance (J-7…) : valable jusqu'au jour de l'échéance ; non réglée ce
-    // jour-là, la facture repasse « à relancer ». Relance faite le jour même ou après : valable jusqu'au paiement.
-    const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5); if (!e) return true;
-      const r = String(f.derniereRelance).slice(0, 10); if (r < ajouterJours(e.date, -14)) return false;
-      return !(r < e.date && jour >= e.date); };
+    // (10/12/2026, point compta) Relance AVANT l'échéance (J-7, J-3) : valable jusqu'au jour de l'échéance. Relance le jour
+    // même ou après (retard) : valable 7 jours, puis « à relancer » de nouveau tant que ce n'est pas payé.
+    const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5);
+      const r = String(f.derniereRelance).slice(0, 10); if (!e) return jour < ajouterJours(r, 7);
+      if (r < ajouterJours(e.date, -14)) return false;
+      return r < e.date ? jour < e.date : jour < ajouterJours(r, 7); };
     const nb = l.filter((f) => f.promesse || recent(f)).length;
     const tag = (f) => (f.promesse ? badge('#dcfce7', '#15803d', f.datePromesse ? `promesse ${dateFr(f.datePromesse)}` : 'promesse') : recent(f) ? badge('#e0e7ff', '#3730a3', `relancée ${dateFr(String(f.derniereRelance).slice(0, 10))}`) : '');
     return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} pour leur échéance ou en promesse`)
