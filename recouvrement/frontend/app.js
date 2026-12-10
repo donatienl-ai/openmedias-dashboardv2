@@ -2310,10 +2310,15 @@ if(!data||(!(data.acomptes||[]).length&&!(data.alertes||[]).length))return '';
 const esc=(s)=>String(s==null?'':s).replace(/[&<>"']/g,(c)=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const ETAT={soldee:['Soldé','#16a34a'],partielle:['Partiellement réglé','#d97706'],en_retard:['En retard','#dc2626'],a_venir:['À venir','#64748b'],inconnu:['État inconnu','#64748b']};
 const ajdFiche=financeIsoJour(new Date());
+// (10/12/2026, Marion, F7402) Échéance relancée : la 1re échéance non réglée affiche « Relancé le JJ/MM » quand une relance
+// a été notée au plus tôt 14 jours avant sa date (même règle que l'étape « Relancé »), au lieu de « À venir ».
+const relFiche=(()=>{ const d=financeDerniereRelance(inv); if(!d||d.promesse||!d.date)return null; const ouv=(data.acomptes||[]).filter((x)=>x.etat!=='soldee'&&x.etat!=='annulee'&&x.date).sort((x,y)=>String(x.date).localeCompare(String(y.date)))[0]; if(!ouv)return null;
+  const dep=new Date(String(ouv.date).slice(0,10)+'T00:00:00'); dep.setDate(dep.getDate()-14); return new Date(d.date).getTime()>=dep.getTime()?{date:String(d.date).slice(0,10),cible:ouv,canal:d.canal}:null; })();
 const lignes=(data.acomptes||[]).map((a0)=>{
 // (08/12/2026, F7458) « En retard » seulement si la date (éventuellement modifiée dans le dashboard) est passée.
 const a=(a0.etat==='en_retard'&&a0.date&&String(a0.date).slice(0,10)>=ajdFiche)?Object.assign({},a0,{etat:(Number(a0.regle)||0)>0?'partielle':'a_venir'}):a0;
-const [lib,col]=ETAT[a.etat]||ETAT.inconnu;
+let [lib,col]=ETAT[a.etat]||ETAT.inconnu;
+if(relFiche&&a0===relFiche.cible&&(a.etat==='a_venir'||a.etat==='en_retard'||a.etat==='partielle')){ const r='relancé le '+formatDateFR(relFiche.date).slice(0,5); if(a.etat==='a_venir'){ lib=r.charAt(0).toUpperCase()+r.slice(1); col='var(--accent)'; } else lib+=' · '+r; }
 const nom=a.type==='reste'?'Reste à planifier':a.type==='solde'?'Solde':a.trelloPlan?'Échéance '+a.rang:(a.rang===1?'1er ':a.rang+'e ')+(a.type==='acompte'?'acompte':'échéance');
 const detail=a.etat==='partielle'||(a.etat==='en_retard'&&a.regle>0)?' · réglé '+fmtCA(a.regle)+' / reste '+fmtCA(a.resteAPayer):(a.etat==='en_retard'?' · reste '+fmtCA(a.resteAPayer):'');
 const alerte=a.alerte?'<div style="font-size:11px;color:#b45309;margin-top:2px">⚠ '+esc(a.alerte)+' — à corriger dans Pennylane</div>':'';
