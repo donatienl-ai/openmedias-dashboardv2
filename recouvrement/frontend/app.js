@@ -1221,7 +1221,7 @@ ${et('tout','Tout','Toutes les factures, soldées, annulées et avoirs compris')
 ${et('all','À recouvrer',`À relancer + Relancé + En retard : factures en retard ou avec une échéance dans la quinzaine (${financeQuinzaineTexte()}). Hors « À venir » et hors factures en pause.`)}
 ${et('upcoming','À venir','Prochaine échéance après la quinzaine de travail (et promesses datées après la quinzaine)')}
 ${et('a_relancer_onglet','À relancer',`En retard, ou avec une échéance dans la quinzaine de travail (${financeQuinzaineTexte()}), et pas encore relancées pour leur échéance. Hors factures en pause.`)}
-${et('relancee','Relancé','Relancées pour leur échéance en cours. Relance avant l’échéance (J-7, J-3) : jusqu’au jour de l’échéance. Facture en retard : 7 jours après la relance, puis de nouveau « À relancer » si rien n’est payé. Promesse : jusqu’à 3 jours après la date promise. Hors factures en pause.')}
+${et('relancee','Relancé','Relancées pour leur échéance en cours. Relance avant l’échéance (J-7, J-3) : jusqu’au jour de l’échéance. Facture en retard : de nouveau « À relancer » tous les 7 jours de retard (J+7, J+14…) tant que rien n’est payé. Promesse : jusqu’à 3 jours après la date promise. Hors factures en pause.')}
 ${et('late','En retard','Échéance dépassée, hors factures en pause')}
 ${et('partially_paid','Partiellement réglées','Une partie est payée, il reste un montant dû')}
 ${(()=>{ // (10/12/2026, point compta) Soldées, Annulées et Avoirs regroupés dans un menu déroulant
@@ -1436,10 +1436,12 @@ function financeRelanceRecente(inv){ const d=financeDerniereRelance(inv); if(!d)
   const ref=financeDateEcheanceRef(inv);
   if(ref&&jourRel<financeJourPlus(ref,-14))return false; // relance trop ancienne pour cette échéance
   // (10/12/2026, point compta) Relance AVANT l'échéance (J-7, J-3) : « Relancé » jusqu'au jour de l'échéance ; non réglée
-  // ce jour-là → « À relancer ». Relance le jour de l'échéance ou après (facture en retard) : « Relancé » 7 jours, puis
-  // « À relancer » tous les 7 jours tant que ce n'est pas payé.
-  if(ref&&jourRel<ref)return auj<ref;
-  return auj<financeJourPlus(jourRel,FINANCE_DELAI_RELANCE_JOURS); }
+  // ce jour-là → « À relancer ». Échéance déjà passée : « À relancer » tous les 7 jours de retard (J+7, J+14, J+21…) ;
+  // une relance vaut jusqu'au palier suivant (échéance le 01/12, relance le 04/12 → « À relancer » le 08/12).
+  if(!ref)return auj<financeJourPlus(jourRel,FINANCE_DELAI_RELANCE_JOURS);
+  if(jourRel<ref)return auj<ref;
+  const ecart=Math.round((new Date(jourRel+'T12:00:00')-new Date(ref+'T12:00:00'))/86400000);
+  return auj<financeJourPlus(ref,FINANCE_DELAI_RELANCE_JOURS*(Math.floor(ecart/FINANCE_DELAI_RELANCE_JOURS)+1)); }
 // Statuts « de phase » (25/11/2026) : la facture suit la quinzaine et les relances.
 const FINANCE_STATUTS_PHASE=['','a_relancer','a_venir','en_cours','promesse_paiement'];
 function financeEnRetardARelancer(inv){ return financeEstARecouvrer(inv)&&FINANCE_STATUTS_PHASE.includes(inv.internalStatus||'')&&(inv.daysLate||0)>0; }

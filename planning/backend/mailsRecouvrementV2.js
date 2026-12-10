@@ -393,12 +393,15 @@ function creerMailsRecouvrementV2({ db, sendMailOnly, claimReportOnce, empreinte
     const l = cl.filter((f) => f.categorie === 'retard').map((f) => ({ ...f, montant: f.reste })).sort((a, b) => b.joursRetard - a.joursRetard || b.montant - a.montant);
     // (09/12/2026) Relancée = relance notée pour l'échéance en cours (au plus tôt 14 jours avant la 1re échéance
     // non réglée) : reste « relancée » jusqu'au paiement, comme dans le dashboard.
-    // (10/12/2026, point compta) Relance AVANT l'échéance (J-7, J-3) : valable jusqu'au jour de l'échéance. Relance le jour
-    // même ou après (retard) : valable 7 jours, puis « à relancer » de nouveau tant que ce n'est pas payé.
+    // (10/12/2026, point compta) Relance AVANT l'échéance (J-7, J-3) : valable jusqu'au jour de l'échéance. Échéance passée :
+    // « à relancer » tous les 7 jours de retard (J+7, J+14…).
     const recent = (f) => { if (!f.derniereRelance) return false; const e = (f.echeances || []).find((x) => x.montant > 0.5);
       const r = String(f.derniereRelance).slice(0, 10); if (!e) return jour < ajouterJours(r, 7);
       if (r < ajouterJours(e.date, -14)) return false;
-      return r < e.date ? jour < e.date : jour < ajouterJours(r, 7); };
+      if (r < e.date) return jour < e.date;
+      // retard : « à relancer » tous les 7 jours de retard (J+7, J+14…), une relance vaut jusqu'au palier suivant
+      const ecart = Math.round((new Date(r + 'T12:00:00') - new Date(e.date + 'T12:00:00')) / 86400000);
+      return jour < ajouterJours(e.date, 7 * (Math.floor(ecart / 7) + 1)); };
     const nb = l.filter((f) => f.promesse || recent(f)).length;
     const tag = (f) => (f.promesse ? badge('#dcfce7', '#15803d', f.datePromesse ? `promesse ${dateFr(f.datePromesse)}` : 'promesse') : recent(f) ? badge('#e0e7ff', '#3730a3', `relancée ${dateFr(String(f.derniereRelance).slice(0, 10))}`) : '');
     return titreBloc(COUL.retard, 'En retard — à relancer', l.length, somme(l), `de la plus ancienne échéance à la plus récente · dont ${nb} relancée${nb > 1 ? 's' : ''} pour leur échéance ou en promesse`)
