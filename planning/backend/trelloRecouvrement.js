@@ -1111,7 +1111,7 @@ function construireRapportComplet(db) {
       // Prime sur « report projet » ; retirée → la facture reprend son état réel (report projet, échéances…).
       if (statut !== 'solde' && bas.some((x) => /pas de date (de )?tournage/.test(x))) { pdt = true; lien = carte.shortUrl; }
       // (03/11/2026, Lina) report confirmé par nous en commentaire, même sans étiquette (F7170).
-      let comReport = (tousComms.get(carte.id) || []).find((c) => /je vous confirme le report|report (du projet|de la diffusion)[^.\n]{0,40}(confirm|valid|act[ée])|(projet|diffusion) report[ée]e? (au|à|en|sur)\b/i.test(c.texte || ''));
+      let comReport = (tousComms.get(carte.id) || []).find((c) => /je vous confirme le report|report (du projet|de la diffusion)[^.\n]{0,40}(confirm|valid|act[ée])|(projet|diffusion) report[ée]e? (au|à|en|sur)\b|^\s*(projet|diffusion) report[ée]e?(?![a-zà-ÿ])|^\s*report (du |de la )?(projet|diffusion)\b/i.test(c.texte || ''));
       // (10/12/2026, point compta) Projet statué après un report : un commentaire de reprise plus récent
       // (« Reprise du projet : nouvelle date de diffusion le JJ/MM/AAAA », nouvelle date de tournage / diffusion,
       // changement de date d'échéance) annule le report → la facture reprend le suivi normal.
