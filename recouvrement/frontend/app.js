@@ -404,12 +404,26 @@ const FINANCE_LEGENDE_ENCOURS=[
   '• Suit l’onglet, la recherche et les filtres de l’écran.',
   '• Hors litiges, douteux et reports projet (montants sous le total). Les factures « Pas de date de tournage » sont comprises.',
   'À ne pas confondre avec l’Objectif quinzaine, qui ne compte que ce qui doit rentrer d’ici la fin de la quinzaine.'].join('\n');
+// (10/12/2026, Marion) L'objectif affiché est celui du fichier de la compta quand il est importé pour la quinzaine en cours.
+function financeObjectifQ(){ const o=financeObjectifs; return o?(o.compta||o.quinzaine||null):null; }
 function financeObjectifCarteHtml(){
-  const o=financeObjectifs, q=o&&o.quinzaine, s=o&&o.semaine, jj=(d)=>formatDateFR(d).slice(0,5);
+  const o=financeObjectifs, q=financeObjectifQ(), s=o&&o.semaine, jj=(d)=>formatDateFR(d).slice(0,5);
   const per=o&&o.periodeQuinzaine?`du ${jj(o.periodeQuinzaine.debut)} au ${jj(o.periodeQuinzaine.fin)}`:'';
   const eyebrow=(t)=>`<div class="kpi-eyebrow" title="${financeEscHtml(t)}"><span class="dot" style="background:#7c3aed"></span>Objectif quinzaine ⓘ</div>`;
   if(!o)return `<div class="kpi-card">${eyebrow('Chargement…')}<div class="kpi-val" style="color:var(--text-muted)">…</div><div class="kpi-lbl">Chargement</div></div>`;
-  if(!q)return `<div class="kpi-card">${eyebrow('Objectif quinzaine : combien doit-on encaisser d’ici la fin de la quinzaine ? Retards + échéances de la quinzaine, figé chaque lundi à 9 h 05 en même temps que le mail du lundi.')}<div class="kpi-val" style="color:var(--text-muted)">—</div><div class="kpi-lbl">${per?per+' · ':''}fixé lundi à 9 h 05</div></div>`;
+  if(!q)return `<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherObjectif()">${eyebrow('Objectif quinzaine : le total du fichier « Échus clients » de la compta. Cliquer pour l’importer.')}<div class="kpi-val" style="color:var(--text-muted)">—</div><div class="kpi-lbl">${per?per+' · ':''}importer le fichier de la compta</div></div>`;
+  if(q.source==='compta'){
+    const pctC=q.montant>0?Math.min(100,Math.round(q.rentre/q.montant*100)):0;
+    const tc=[`Objectif quinzaine : combien doit-on encaisser d’ici le ${jj(q.fin)} ?`,
+      `• C’est le total du fichier « Échus clients jusqu’au ${jj(q.fin)} » de la compta (onglets Acompte, Solde ou acompte suivant, Alexis, Upsells), importé le ${jj(q.figeLe)}.`+(q.totalRecap!=null&&Math.abs(q.totalRecap-q.montant)>0.5?` ⚠ Le récap du fichier indique ${fmtCA(q.totalRecap)}.`:''),
+      `• ${q.nbRattachees} ligne${q.nbRattachees>1?'s':''} sur ${q.nbLignes} rattachée${q.nbRattachees>1?'s':''} à une facture : ce qui rentre est suivi automatiquement (baisse du reste dû depuis l’import).`+(q.nbLignes>q.nbRattachees?` Les ${q.nbLignes-q.nbRattachees} autres comptent dans l’objectif sans suivi.`:''),
+      '• Toujours la quinzaine du fichier, quels que soient les dates Du / Au, l’onglet et les filtres de l’écran.',
+      `Rentré : ${fmtCA(q.rentre)} (${pctC} %) · sorti sans paiement : ${fmtCA(q.sorti)} · reste à faire rentrer : ${fmtCA(q.reste)}.`,
+      o.quinzaine?`Calcul automatique du dashboard pour comparaison : ${fmtCA(o.quinzaine.montant)}.`:'',
+      'À ne pas confondre avec l’Encours total, qui compte tout le reste dû des factures, même les acomptes à venir, et suit les filtres.',
+      'Cliquer pour voir les lignes du fichier, ou ré-importer.'].filter(Boolean).join('\n');
+    return `<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherObjectif()" title="${financeEscHtml(tc)}">${eyebrow(tc)}<div class="kpi-val" title="${fmtCA(q.montant)}">${fmtCACompact(q.montant)}</div><div class="kpi-lbl">Du ${jj(q.debut)} au ${jj(q.fin)} · fichier compta du ${jj(q.figeLe)}</div><div style="height:6px;border-radius:3px;background:var(--surface2);overflow:hidden;margin-top:8px"><div style="width:${pctC}%;height:100%;background:#16a34a"></div></div><div class="kpi-lbl" style="margin-top:6px"><strong style="color:#15803d">Rentré ${fmtCACompact(q.rentre)} · ${pctC} %</strong> · reste ${fmtCACompact(q.reste)}</div></div>`;
+  }
   const pct=q.montant>0?Math.min(100,Math.round(q.rentre/q.montant*100)):0;
   const t=[`Objectif quinzaine : combien doit-on encaisser d’ici le ${jj(q.fin)} ?`,
     `• Seulement la part due au plus tard le ${jj(q.fin)} : retards + échéances du ${jj(q.debut)} au ${jj(q.fin)} (une facture de 30 000 € en 3 acomptes, dont un seul tombe dans la quinzaine, compte pour 10 000 €).`,
@@ -421,20 +435,49 @@ function financeObjectifCarteHtml(){
     s?`Semaine du ${jj(s.debut)} au ${jj(s.fin)} : ${fmtCA(s.rentre)} rentrés sur ${fmtCA(s.montant)} (${s.montant>0?Math.round(s.rentre/s.montant*100):0} %).`:'',
     'À ne pas confondre avec l’Encours total, qui compte tout le reste dû des factures, même les acomptes à venir, et suit les filtres.',
     'Cliquer pour voir les factures de l’objectif.'].filter(Boolean).join('\n');
-  return `<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherObjectif()" title="${financeEscHtml(t)}">${eyebrow(t)}<div class="kpi-val" title="${fmtCA(q.montant)}">${fmtCACompact(q.montant)}</div><div class="kpi-lbl">Du ${jj(q.debut)} au ${jj(q.fin)} · fixé à ${fmtCACompact(q.montantInitial)} le ${jj(q.figeLe)}</div><div style="height:6px;border-radius:3px;background:var(--surface2);overflow:hidden;margin-top:8px"><div style="width:${pct}%;height:100%;background:#16a34a"></div></div><div class="kpi-lbl" style="margin-top:6px"><strong style="color:#15803d">Rentré ${fmtCACompact(q.rentre)} · ${pct} %</strong> · reste ${fmtCACompact(q.reste)}</div></div>`;
+  return `<div class="kpi-card" style="cursor:pointer" onclick="financeAfficherObjectif()" title="${financeEscHtml(t)}">${eyebrow(t)}<div class="kpi-val" title="${fmtCA(q.montant)}">${fmtCACompact(q.montant)}</div><div class="kpi-lbl">Du ${jj(q.debut)} au ${jj(q.fin)} · calcul du dashboard (fichier compta pas importé)</div><div style="height:6px;border-radius:3px;background:var(--surface2);overflow:hidden;margin-top:8px"><div style="width:${pct}%;height:100%;background:#16a34a"></div></div><div class="kpi-lbl" style="margin-top:6px"><strong style="color:#15803d">Rentré ${fmtCACompact(q.rentre)} · ${pct} %</strong> · reste ${fmtCACompact(q.reste)}</div></div>`;
 }
 function financeAfficherObjectif(){
-  const q=financeObjectifs&&financeObjectifs.quinzaine; if(!q)return; const jj=(d)=>formatDateFR(d).slice(0,5);
+  const o=financeObjectifs||{}, q=financeObjectifQ(), jj=(d)=>formatDateFR(d).slice(0,5), compta=!!(q&&q.source==='compta');
+  const per=o.periodeQuinzaine?`du ${jj(o.periodeQuinzaine.debut)} au ${jj(o.periodeQuinzaine.fin)}`:'';
+  document.getElementById('modal-title').textContent=q?`Objectif de la quinzaine · du ${jj(q.debut)} au ${jj(q.fin)}`:`Objectif de la quinzaine${per?' · '+per:''}`;
+  // (10/12/2026, Marion) Import du fichier « Échus clients » de la compta : c'est lui qui fixe l'objectif.
+  const importer=`<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 12px;padding:10px 12px;border:1px solid var(--border-soft);border-radius:8px;background:var(--surface2)">
+<span style="font-size:13px;flex:1;min-width:220px">${compta?`Objectif = fichier de la compta importé le ${jj(q.figeLe)}${q.fichier?` (${financeEscHtml(q.fichier)})`:''}.`:'L’objectif doit être le total du fichier « Échus clients » de la compta : importe-le ici (.xlsx).'}</span>
+<label class="btn btn-sm" style="cursor:pointer">${compta?'Ré-importer':'Importer le fichier de la compta'}<input type="file" accept=".xlsx" style="display:none" onchange="financeImporterObjectifCompta(this)"></label>
+${compta?`<button type="button" class="btn btn-sm btn-ghost" onclick="financeAnnulerObjectifCompta('${q.debut}')">Annuler l’import</button>`:''}
+</div><div id="finance-objectif-import-msg" style="font-size:13px;margin:-4px 0 10px"></div>`;
+  if(!q){ document.getElementById('modal-body').innerHTML=importer; document.getElementById('modal-footer').innerHTML=''; document.getElementById('modal-overlay').style.display='flex'; return; }
   const lignes=[...q.factures].map((f)=>({...f,reste:Math.max(0,f.objectif-f.rentre-f.sorti)})).sort((a,b)=>b.reste-a.reste||b.objectif-a.objectif);
-  const etat=(f)=>f.sorti>0.5?`Sorti : ${financeEscHtml(f.motif||'')}`:f.reste<=0.5?`Rentré${f.payeLe?' le '+jj(f.payeLe):''}`:f.rentre>0.5?`Rentré en partie${f.payeLe?' le '+jj(f.payeLe):''}`:'À faire rentrer';
-  document.getElementById('modal-title').textContent=`Objectif de la quinzaine · du ${jj(q.debut)} au ${jj(q.fin)}`;
-  document.getElementById('modal-body').innerHTML=`<p style="margin:0 0 12px;font-size:13px;color:var(--text-dim)">Fixé à <strong>${fmtCA(q.montantInitial)}</strong> le ${jj(q.figeLe)}${q.ajoute>0.5?` + ${fmtCA(q.ajoute)} ajoutés`:''} = <strong>${fmtCA(q.montant)}</strong> · rentré ${fmtCA(q.rentre)} · sorti ${fmtCA(q.sorti)} · reste ${fmtCA(q.reste)}</p>
-<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.4px"><th style="padding:6px">Facture</th><th style="padding:6px">Client</th><th style="padding:6px;text-align:right">Objectif</th><th style="padding:6px;text-align:right">Rentré</th><th style="padding:6px;text-align:right">Reste</th><th style="padding:6px">État</th></tr></thead><tbody>
-${lignes.map((f)=>{ const inv=financeInvoicesCache.find((i)=>String(i.invoiceNumber||'')===String(f.numero));
-  return `<tr style="border-top:1px solid var(--border-soft)"><td style="padding:6px">${inv?`<button type="button" class="finance-invoice-link" onclick="closeModal();openFinanceInvoiceDetail('${financeEscHtml(inv.id)}')">${financeEscHtml(f.numero)}</button>`:financeEscHtml(f.numero)}${f.ajoute>0.5?' <span style="font-size:10px;color:var(--text-muted)">ajoutée</span>':''}</td><td style="padding:6px">${financeEscHtml(f.client)}</td><td style="padding:6px;text-align:right">${fmtCA(f.objectif)}</td><td style="padding:6px;text-align:right;color:#15803d">${f.rentre>0.5?fmtCA(f.rentre):'—'}</td><td style="padding:6px;text-align:right;font-weight:700">${f.reste>0.5?fmtCA(f.reste):'—'}</td><td style="padding:6px;color:var(--text-dim)">${etat(f)}</td></tr>`; }).join('')}
+  const etat=(f)=>compta&&!f.rattachee?'Non rattachée : suivi impossible':f.sorti>0.5?`Sorti : ${financeEscHtml(f.motif||'')}`:f.reste<=0.5?`Rentré${f.payeLe?' le '+jj(f.payeLe):''}`:f.rentre>0.5?`Rentré en partie${f.payeLe?' le '+jj(f.payeLe):''}`:'À faire rentrer';
+  const ONGLET={acompte:'Acompte',solde:'Solde / acompte suivant',alexis:'Alexis',upsell:'Upsells',autre:''};
+  const entete=compta?`<p style="margin:0 0 12px;font-size:13px;color:var(--text-dim)">Total du fichier <strong>${fmtCA(q.montant)}</strong>${q.totalRecap!=null&&Math.abs(q.totalRecap-q.montant)>0.5?` (⚠ récap du fichier : ${fmtCA(q.totalRecap)})`:''} · ${q.nbRattachees}/${q.nbLignes} lignes rattachées · rentré ${fmtCA(q.rentre)} · sorti ${fmtCA(q.sorti)} · reste ${fmtCA(q.reste)}${o.quinzaine?` · <span title="Retards + échéances de la quinzaine, hors litiges, douteux, reports projet">calcul du dashboard : ${fmtCA(o.quinzaine.montant)}</span>`:''}</p>`
+    :`<p style="margin:0 0 12px;font-size:13px;color:var(--text-dim)">Calcul du dashboard, fixé à <strong>${fmtCA(q.montantInitial)}</strong> le ${jj(q.figeLe)}${q.ajoute>0.5?` + ${fmtCA(q.ajoute)} ajoutés`:''} = <strong>${fmtCA(q.montant)}</strong> · rentré ${fmtCA(q.rentre)} · sorti ${fmtCA(q.sorti)} · reste ${fmtCA(q.reste)}</p>`;
+  document.getElementById('modal-body').innerHTML=`${importer}${entete}
+<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left;color:var(--text-dim);font-size:11px;text-transform:uppercase;letter-spacing:.4px"><th style="padding:6px">Facture</th><th style="padding:6px">Client</th>${compta?'<th style="padding:6px">Onglet</th>':''}<th style="padding:6px;text-align:right">Objectif</th><th style="padding:6px;text-align:right">Rentré</th><th style="padding:6px;text-align:right">Reste</th><th style="padding:6px">État</th></tr></thead><tbody>
+${lignes.map((f)=>{ const inv=f.numero?financeInvoicesCache.find((i)=>String(i.invoiceNumber||'')===String(f.numero)):null;
+  const cl=compta?`${financeEscHtml(f.entreprise)}${f.client&&f.client.toLowerCase()!==String(f.entreprise||'').toLowerCase()?`<div style="font-size:11px;color:var(--text-muted)">${financeEscHtml(f.client)}${f.mode==='montant'?' · rattachée par le montant':''}</div>`:''}`:financeEscHtml(f.client);
+  return `<tr style="border-top:1px solid var(--border-soft)"><td style="padding:6px">${inv?`<button type="button" class="finance-invoice-link" onclick="closeModal();openFinanceInvoiceDetail('${financeEscHtml(inv.id)}')">${financeEscHtml(f.numero)}</button>`:(f.numero?financeEscHtml(f.numero):'<span style="color:#b45309">—</span>')}${f.ajoute>0.5?' <span style="font-size:10px;color:var(--text-muted)">ajoutée</span>':''}</td><td style="padding:6px">${cl}</td>${compta?`<td style="padding:6px;color:var(--text-dim)">${ONGLET[f.type]||financeEscHtml(f.feuille||'')}</td>`:''}<td style="padding:6px;text-align:right">${fmtCA(f.objectif)}</td><td style="padding:6px;text-align:right;color:#15803d">${f.rentre>0.5?fmtCA(f.rentre):'—'}</td><td style="padding:6px;text-align:right;font-weight:700">${f.reste>0.5?fmtCA(f.reste):'—'}</td><td style="padding:6px;color:var(--text-dim)">${etat(f)}</td></tr>`; }).join('')}
 </tbody></table></div>`;
   document.getElementById('modal-footer').innerHTML='';
   document.getElementById('modal-overlay').style.display='flex';
+}
+async function financeImporterObjectifCompta(input){
+  const f=input&&input.files&&input.files[0]; if(!f)return;
+  const msg=document.getElementById('finance-objectif-import-msg'); if(msg)msg.textContent='Import en cours…';
+  try{
+    const h={...financeHeaders()}; h['Content-Type']='application/octet-stream';
+    const r=await fetch(`${API}/finance/recouvrement/objectif-compta?nom=${encodeURIComponent(f.name)}`,{method:'POST',headers:h,body:await f.arrayBuffer()});
+    const d=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(d.error||('Erreur '+r.status));
+    await loadFinanceObjectifs(); financeAfficherObjectif();
+    const m=document.getElementById('finance-objectif-import-msg');
+    if(m)m.innerHTML=`<span style="color:#15803d">Importé : ${fmtCA(d.total)} (${d.nbLignes} lignes)${d.ecartRecap!=null&&Math.abs(d.ecartRecap)>0.5?` · ⚠ écart de ${fmtCA(d.ecartRecap)} avec le récap du fichier`:''}.</span>${d.nonRattachees&&d.nonRattachees.length?` <span style="color:#b45309">${d.nonRattachees.length} ligne${d.nonRattachees.length>1?'s':''} sans facture trouvée : ${d.nonRattachees.map((x)=>financeEscHtml(x.entreprise)).join(', ')}.</span>`:''}`;
+  }catch(e){ const m=document.getElementById('finance-objectif-import-msg'); if(m)m.innerHTML=`<span style="color:#b91c1c">Import impossible : ${financeEscHtml(e.message)}</span>`; }
+}
+async function financeAnnulerObjectifCompta(debut){
+  if(!confirm('Annuler l’import du fichier de la compta ? L’objectif calculé par le dashboard reprendra.'))return;
+  try{ await fetch(`${API}/finance/recouvrement/objectif-compta?debut=${encodeURIComponent(debut)}`,{method:'DELETE',headers:financeHeaders()}); await loadFinanceObjectifs(); financeAfficherObjectif(); }catch(e){}
 }
 // « À vérifier » (14/10/2026) : constats calculés côté serveur (lecture seule).
 // L'onglet et le bloc « À vérifier » ont été retirés le 25/11/2026 (jugés inutiles

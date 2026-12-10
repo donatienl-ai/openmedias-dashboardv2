@@ -836,6 +836,8 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
   // n'empêche plus le reste du recouvrement de démarrer (04/11/2026).
   if (sansModules) return;
   try { require('./creancesDouteuses')(app, { db, requireFinance }); } catch (e) { console.warn('[finance] creancesDouteuses indisponible :', e.message); }
+  // Objectif de la quinzaine importé depuis le fichier « Échus clients » de la compta (10/12/2026)
+  try { require('./objectifCompta')(app, { db, requireFinance, listeFactures: listeFacturesDashboard }); } catch (e) { console.warn('[finance] objectifCompta indisponible :', e.message); }
   // Diagnostic avoirs / doublons Pennylane (29/09/2026)
   try { require('./financeAvoirs')(app, { db, requireFinance }); } catch (e) { console.warn('[finance] financeAvoirs indisponible :', e.message); }
   // Trello × recouvrement, lecture seule (14/10/2026). Chargement protégé : si le

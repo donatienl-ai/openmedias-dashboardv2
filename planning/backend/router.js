@@ -1726,7 +1726,12 @@ app.post('/api/admin/test-report', (req, res) => {
 app.get('/api/finance/recouvrement/objectifs', requireFinance, (req, res) => {
   const v2 = reports.recouvrementV2;
   if (!v2 || !v2.objectifsDashboard) return res.status(503).json({ error: 'Objectifs non disponibles' });
-  try { res.json(v2.objectifsDashboard()); } catch (e) { console.error('[RECOUVREMENT v2] objectifs :', e); res.status(500).json({ error: e.message }); }
+  try {
+    const v = { ...v2.objectifsDashboard() };
+    // (10/12/2026, Marion) Fichier de la compta importé pour la quinzaine en cours : c'est lui l'objectif affiché.
+    try { v.compta = require('./objectifCompta').resumeCourant(); } catch (e) { v.compta = null; }
+    res.json(v);
+  } catch (e) { console.error('[RECOUVREMENT v2] objectifs :', e); res.status(500).json({ error: e.message }); }
 });
 
 // Aperçu dans le navigateur (rien n'est envoyé) : /api/finance/recouvrement/mail-v2?type=lundi|quotidien|recap

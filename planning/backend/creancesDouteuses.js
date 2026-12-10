@@ -108,6 +108,9 @@ function parseFirstSheet(buf) {
   }
   const sheet = entryText(entries, sheetPath);
   if (!sheet) throw new Error('Feuille introuvable dans le fichier .xlsx');
+  return lignesDeFeuille(sheet, shared);
+}
+function lignesDeFeuille(sheet, shared) {
   const rows = new Map();
   const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
   let m;
@@ -508,5 +511,27 @@ module.exports = function registerCreancesDouteuses(app, { db, requireFinance })
   if (loop.unref) loop.unref();
 };
 module.exports.parseCreancesDouteuses = parseCreancesDouteuses;
+// (10/12/2026) Toutes les feuilles d'un classeur, avec leur nom : [{ nom, rows: Map<ligne, Map<colonne, valeur>> }].
+// Sert à l'import du fichier « Échus clients » de la compta (objectif de la quinzaine).
+module.exports.lireClasseur = function lireClasseur(buf) {
+  const entries = readZipEntries(buf);
+  const shared = [];
+  const sst = entryText(entries, 'xl/sharedStrings.xml');
+  if (sst) { const re = /<si(?:\s[^>]*)?>([\s\S]*?)<\/si>/g; let m; while ((m = re.exec(sst))) shared.push(textOfRuns(m[1])); }
+  const wb = entryText(entries, 'xl/workbook.xml') || '';
+  const rels = entryText(entries, 'xl/_rels/workbook.xml.rels') || '';
+  const out = [];
+  for (const sm of wb.matchAll(/<sheet\b[^>]*>/g)) {
+    const nom = decodeXml((/\bname="([^"]*)"/.exec(sm[0]) || [])[1] || '');
+    const rid = (/\br:id="([^"]+)"/.exec(sm[0]) || [])[1];
+    const rm = rid && new RegExp('<Relationship\\b[^>]*\\bId="' + rid + '"[^>]*>').exec(rels);
+    const tm = rm && /\bTarget="([^"]+)"/.exec(rm[0]);
+    if (!tm) continue;
+    const chemin = tm[1].startsWith('/') ? tm[1].slice(1) : 'xl/' + tm[1].replace(/^\.\//, '');
+    const xml = entryText(entries, chemin);
+    if (xml) out.push({ nom, rows: lignesDeFeuille(xml, shared) });
+  }
+  return out;
+};
 module.exports.applyImport = applyImport;
 module.exports.sync2026 = sync2026;
