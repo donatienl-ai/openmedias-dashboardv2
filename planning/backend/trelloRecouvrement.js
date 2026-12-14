@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 // ── TRELLO × RECOUVREMENT (14/10/2026) — LECTURE SEULE ───────────────────────
 // Lit le tableau Trello « Clients OpenMedias » (TRELLO_BOARD_ID) et le croise avec
 // les factures Pennylane déjà en base. AUCUNE écriture : ni dans Trello (requêtes
@@ -354,6 +355,9 @@ function allegerAction(a) {
   if (d.label) o.label = { id: d.label.id, name: d.label.name };
   if (d.old && 'idLabels' in d.old) o.old = { idLabels: d.old.idLabels };
   if (d.attachment) o.attachment = { id: d.attachment.id, name: d.attachment.name };
+  // (14/12/2026) Déplacement de carte : liste de départ / d'arrivée (sortie de « Reports projets » / Forbes).
+  if (d.listBefore) o.listBefore = { id: d.listBefore.id, name: d.listBefore.name };
+  if (d.listAfter) o.listAfter = { id: d.listAfter.id, name: d.listAfter.name };
   return { id: a.id, type: a.type, date: a.date, idMemberCreator: a.idMemberCreator, data: o };
 }
 
@@ -379,7 +383,7 @@ async function chargerTout() {
   });
   const cartes = await trelloGet(`/boards/${c.board}/cards/all`, { fields: 'name,desc,idList,idLabels,closed,dateLastActivity,shortUrl,idMembers', attachments: 'true', attachment_fields: 'name' });
   const actions = await chargerActions(c.board, DEPUIS);
-  etat.board = board; etat.cartes = cartes; etat.actions = actions;
+  etat.board = board; etat.cartes = cartes; etat.actions = actions; etat.cartesLe = Date.now(); etat.cartesVersion = (etat.cartesVersion || 0) + 1;
   etat.derniereAction = actions.length ? actions[0].date : DEPUIS;
   etat.chargeLe = new Date().toISOString(); etat.erreur = null;
 }
@@ -394,6 +398,21 @@ async function rafraichir() {
   if (ajout.length) {
     etat.actions = ajout.concat(etat.actions);
     etat.derniereAction = etat.actions[0].date;
+    // (14/12/2026, performance) Seules les cartes touchées par les nouvelles actions sont relues (au lieu des ~2 700
+    // cartes du tableau à chaque nouveauté) ; relecture complète si beaucoup de cartes ou toutes les heures.
+    const touchees = [...new Set(ajout.map((a) => a.data && a.data.card && a.data.card.id).filter(Boolean))];
+    if (touchees.length && touchees.length <= 40 && etat.cartesLe && Date.now() - etat.cartesLe < 60 * 60 * 1000) {
+      const parId = new Map(etat.cartes.map((x, i) => [x.id, i]));
+      for (const id of touchees) {
+        try {
+          const carte = await trelloGet(`/cards/${id}`, { fields: 'name,desc,idList,idLabels,closed,dateLastActivity,shortUrl,idMembers', attachments: 'true', attachment_fields: 'name' });
+          if (parId.has(id)) etat.cartes[parId.get(id)] = carte; else etat.cartes.push(carte);
+        } catch (e) { if (/404/.test(e.message)) { if (parId.has(id)) etat.cartes.splice(parId.get(id), 1); parId.clear(); etat.cartes.forEach((x, i) => parId.set(x.id, i)); } else throw e; }
+      }
+      etat.cartesVersion = (etat.cartesVersion || 0) + 1;
+      return ajout.length;
+    }
+    etat.cartesLe = Date.now(); etat.cartesVersion = (etat.cartesVersion || 0) + 1;
     etat.cartes = await trelloGet(`/boards/${c.board}/cards/all`, { fields: 'name,desc,idList,idLabels,closed,dateLastActivity,shortUrl,idMembers', attachments: 'true', attachment_fields: 'name' });
   }
   etat.chargeLe = new Date().toISOString();
@@ -533,11 +552,31 @@ const dateFR = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.sli
 // ── Croisement Trello × Pennylane (simulation, ne change rien) ───────────────
 // Rapport gardé en cache : recalculé seulement si Trello a bougé (ou toutes les 10 min pour Pennylane).
 const cacheRapport = { cle: null, le: 0, r: null };
+const memoFactures = { ctx: null, m: new Map() }; // (14/12/2026) résultats par facture, voir construireRapportComplet
+// (14/12/2026, performance) Le rapport n'est reconstruit que si quelque chose a changé : Trello (actions, cartes,
+// pièces jointes lues), Pennylane (empreinte des factures, relue au plus toutes les 20 s), les tables du dashboard
+// utilisées, ou le jour. Avant : reconstruit au moins toutes les 10 minutes même sans changement.
+const empreinteCache = { le: 0, v: null };
+function empreintePennylane(db) {
+  if (empreinteCache.v && Date.now() - empreinteCache.le < 20 * 1000) return empreinteCache.v;
+  const h = crypto.createHash('md5');
+  for (const r of db.prepare('SELECT id, amount, remaining_amount, status, internal_status, internal_status_manual_at, deadline, date_emission, customer_id, special_mention FROM pennylane_invoices').raw().iterate()) h.update(r.join('|') + '\n');
+  for (const t of ['finance_echeancier_base', 'finance_pas_de_date', 'pennylane_customers']) {
+    try { for (const r of db.prepare(`SELECT * FROM ${t}`).raw().iterate()) h.update(t + r.join('|') + '\n'); } catch (e) { /* table absente */ }
+  }
+  empreinteCache.v = h.digest('hex'); empreinteCache.le = Date.now();
+  return empreinteCache.v;
+}
 function construireRapport(db) {
-  const cle = `${etat.actions.length}|${etat.derniereAction}|${etat.cartes.length}|${pj.lus}`;
-  if (cacheRapport.r && cacheRapport.cle === cle && Date.now() - cacheRapport.le < 10 * 60 * 1000) return cacheRapport.r;
+  const jour = new Date().toLocaleDateString('fr-CA', { timeZone: 'Europe/Paris' });
+  const cle = `${etat.actions.length}|${etat.derniereAction}|${etat.cartes.length}|${etat.cartesVersion || 0}|${pj.lus}|${jour}|${empreintePennylane(db)}`;
+  if (cacheRapport.r && cacheRapport.cle === cle && Date.now() - cacheRapport.le < 60 * 60 * 1000) return cacheRapport.r;
+  const t0 = Date.now(), m0 = process.memoryUsage();
+  cacheRapport.r = null; // libère l'ancien rapport avant d'en construire un nouveau (pic mémoire plus bas)
   const r = construireRapportComplet(db);
   cacheRapport.cle = cle; cacheRapport.le = Date.now(); cacheRapport.r = r;
+  const m1 = process.memoryUsage();
+  console.log(`[trello] rapport reconstruit en ${Date.now() - t0} ms (${r.resume_memo ? r.resume_memo.recalculees + ' factures recalculées, ' + r.resume_memo.rejouees + ' inchangées' : ''}) · mémoire ${Math.round(m0.rss / 1048576)} → ${Math.round(m1.rss / 1048576)} Mo (tas ${Math.round(m1.heapUsed / 1048576)} Mo)`);
   return r;
 }
 function construireRapportComplet(db) {
@@ -1096,7 +1135,30 @@ function construireRapportComplet(db) {
       for (const [fid, r] of res) allocationCarte.set(fid, r);
     }
   }
+  // (14/12/2026, performance) Mémoire par facture : si rien n'a changé pour une facture (sa ligne Pennylane, ses
+  // cartes Trello, leurs commentaires, sa part de paiement sur la carte, le jour), on rejoue ce qu'elle avait produit
+  // au lieu de la recalculer. Seules les factures modifiées sont relues.
+  const SORTIES_FACTURE = ['decisionsTrello', 'commentairesFatima', 'liensTrello', 'listesFactures', 'etiquettesFactures', 'virementsEch', 'promesses', 'nonCompris', 'sortiesReport', 'datesComms', 'annulationsComms', 'soldesComms', 'paiementsEch', 'gcl'];
+  const ctxMemo = `${new Date().toLocaleDateString('fr-CA', { timeZone: 'Europe/Paris' })}|${[...etiquettes].join(',')}|${b.lists.map((l) => l.id + l.name).join(',')}`;
+  if (memoFactures.ctx !== ctxMemo) { memoFactures.ctx = ctxMemo; memoFactures.m = new Map(); }
+  const vusMemo = new Set(); let nbRejoues = 0, nbCalcules = 0;
+  let qBase = null; try { qBase = db.prepare('SELECT plan_le, couvert_initial FROM finance_echeancier_base WHERE invoice_id=?'); } catch (e) { /* table absente */ }
+  let qPdt = null; try { qPdt = db.prepare('SELECT vu_le, retire_le FROM finance_pas_de_date WHERE invoice_id=?'); } catch (e) { /* table absente */ }
+  const cleFacture = (f) => {
+    const ents = cartesDeFacture.get(String(f.id)) || [];
+    const cartes = [...new Set(ents.map((x) => x.carte))].map((c) => { const tc = tousComms.get(c.id) || [], cf = commsFatima.get(c.id) || [];
+      return [c.id, c.idList, (c.idLabels || []).join('+'), c.closed ? 1 : 0, c.dateLastActivity, nbFacturesParCarte.get(c.id) || 0, [...(facturesOuvertesParCarte.get(c.id) || [])].join('+'),
+        soldeeLe.get(c.id) || '', tc.length, tc.reduce((m, x) => (x.date > m ? x.date : m), ''), tc.reduce((m, x) => m + String(x.texte || '').length, 0), cf.length, ents.filter((x) => x.carte === c).map((x) => x.liste).join('/')].join('~'); });
+    const al = allocationCarte.get(String(f.id));
+    return JSON.stringify([f.amount, f.remaining_amount, f.status, f.internal_status, f.internal_status_manual_at, f.deadline, f.date_emission, f.special_mention, f.invoice_number, f.client, cartes, al ? [al.frac, al.paye, al.details] : null, qBase ? qBase.get(f.id) || null : null, qPdt ? qPdt.get(f.id) || null : null]);
+  };
   for (const f of factures) {
+    const idMemo = String(f.id); vusMemo.add(idMemo);
+    const cleMemo = cleFacture(f); const dejaMemo = memoFactures.m.get(idMemo);
+    if (dejaMemo && dejaMemo.cle === cleMemo) { for (const [k, x] of dejaMemo.sorties) rapport[k].push(x); nbRejoues++; continue; }
+    nbCalcules++;
+    const longueursMemo = SORTIES_FACTURE.map((k) => rapport[k].length);
+    try {
     if (Number(f.amount) <= 0 || !dansPerimetre(f)) continue;
     const num = String(f.invoice_number || '').toUpperCase().replace(/\s|-/g, '');
     const entrees = cartesDeFacture.get(String(f.id)) || [];
@@ -1305,7 +1367,12 @@ function construireRapportComplet(db) {
       // (10/12/2026) « Pas de date de tournage » supprimé : l'étiquette ne change plus le statut.
       if (finPdt) notes.push(`Trello : étiquette « Pas de date de tournage » retirée le ${dateFR(finPdt)}`);
       if (statut || resteReel != null || finPdt) rapport.decisionsTrello.push({ id: f.id, finPasDeDate: finPdt, statutCarte: reportCarte ? 'report_projet' : null, facture: f.invoice_number, client: f.client, statutActuel: f.internal_status || 'a_relancer', statut, resteReel, restePennylane: reste, note: notes.join(' · '), lien });
+    } finally {
+      memoFactures.m.set(idMemo, { cle: cleMemo, sorties: SORTIES_FACTURE.flatMap((k, i) => rapport[k].slice(longueursMemo[i]).map((x) => [k, x])) });
+    }
   }
+  for (const id of [...memoFactures.m.keys()]) if (!vusMemo.has(id)) memoFactures.m.delete(id);
+  rapport.resume_memo = { rejouees: nbRejoues, recalculees: nbCalcules };
 
   rapport.resume = {
     incoherences: rapport.incoherences.length, classementsPrevus: rapport.classementsPrevus.length, numerosInconnus: rapport.numerosInconnus.length,
@@ -1558,3 +1625,4 @@ module.exports.datePaiementDansCommentaire = datePaiementDansCommentaire;
 module.exports.numerosDans = numerosDans;
 module.exports._etat = etat;
 module.exports._construireRapport = construireRapport;
+module.exports._viderMemo = () => { memoFactures.ctx = null; memoFactures.m = new Map(); cacheRapport.cle = null; };
