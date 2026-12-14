@@ -552,7 +552,7 @@ const dateFR = (iso) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.sli
 // ── Croisement Trello × Pennylane (simulation, ne change rien) ───────────────
 // Rapport gardé en cache : recalculé seulement si Trello a bougé (ou toutes les 10 min pour Pennylane).
 const cacheRapport = { cle: null, le: 0, r: null };
-const memoFactures = { ctx: null, m: new Map() }; // (14/12/2026) résultats par facture, voir construireRapportComplet
+const memoFactures = { ctx: null, m: new Map(), le: 0 }; // (14/12/2026) résultats par facture, voir construireRapportComplet
 // (14/12/2026, performance) Le rapport n'est reconstruit que si quelque chose a changé : Trello (actions, cartes,
 // pièces jointes lues), Pennylane (empreinte des factures, relue au plus toutes les 20 s), les tables du dashboard
 // utilisées, ou le jour. Avant : reconstruit au moins toutes les 10 minutes même sans changement.
@@ -1140,7 +1140,8 @@ function construireRapportComplet(db) {
   // au lieu de la recalculer. Seules les factures modifiées sont relues.
   const SORTIES_FACTURE = ['decisionsTrello', 'commentairesFatima', 'liensTrello', 'listesFactures', 'etiquettesFactures', 'virementsEch', 'promesses', 'nonCompris', 'sortiesReport', 'datesComms', 'annulationsComms', 'soldesComms', 'paiementsEch', 'gcl'];
   const ctxMemo = `${new Date().toLocaleDateString('fr-CA', { timeZone: 'Europe/Paris' })}|${[...etiquettes].join(',')}|${b.lists.map((l) => l.id + l.name).join(',')}`;
-  if (memoFactures.ctx !== ctxMemo) { memoFactures.ctx = ctxMemo; memoFactures.m = new Map(); }
+  // Sécurité (14/12/2026, demandée par Marion) : recalcul complet de toutes les factures au moins une fois par heure.
+  if (memoFactures.ctx !== ctxMemo || Date.now() - (memoFactures.le || 0) > 60 * 60 * 1000) { memoFactures.ctx = ctxMemo; memoFactures.m = new Map(); memoFactures.le = Date.now(); }
   const vusMemo = new Set(); let nbRejoues = 0, nbCalcules = 0;
   let qBase = null; try { qBase = db.prepare('SELECT plan_le, couvert_initial FROM finance_echeancier_base WHERE invoice_id=?'); } catch (e) { /* table absente */ }
   let qPdt = null; try { qPdt = db.prepare('SELECT vu_le, retire_le FROM finance_pas_de_date WHERE invoice_id=?'); } catch (e) { /* table absente */ }
