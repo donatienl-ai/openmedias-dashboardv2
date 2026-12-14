@@ -276,6 +276,10 @@ module.exports = function registerFinanceRoutes(app, { db, pennylane, requireFin
   }
 
   function listeFacturesDashboard() {
+    const t0 = Date.now();
+    try { return listeFacturesDashboardBrute(); } finally { const d = Date.now() - t0; if (d > 800) console.log(`[finance] liste des factures calculée en ${d} ms · mémoire ${Math.round(process.memoryUsage().rss / 1048576)} Mo`); }
+  }
+  function listeFacturesDashboardBrute() {
     const rows = db.prepare(`
       SELECT i.*, 
         c.name AS customer_name, c.email AS customer_email, c.phone AS customer_phone,
